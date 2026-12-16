@@ -1,4 +1,4 @@
-# Deploying parity (Phase 3c)
+# Deploying parity
 
 This is a real split-origin deploy: the backend and frontend live on two
 different domains (Render assigns each service its own subdomain), not
@@ -9,7 +9,7 @@ comment for why.
 ## 1. One-time manual steps (nobody else can do these for you)
 
 1. **Register a real GitHub OAuth App** for production, separate from
-   any dev app you made following `AUTH_SETUP.md` — a production
+   any dev app you made following `github-oauth.md` — a production
    callback URL is a different registration, not a field you edit on the
    dev one. Homepage URL = your real `parity-frontend` URL; Authorization
    callback URL = `https://<your-backend-domain>/api/auth/github/callback`.
@@ -20,7 +20,7 @@ comment for why.
    python3 -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'  # FERNET_KEY
    ```
    `FERNET_KEY` can never be rotated without permanently locking out
-   every credential already stored under the old one (SPEC.md §12) —
+   every credential already stored under the old one —
    generate it once, keep it safe, treat it like any other production
    secret.
 

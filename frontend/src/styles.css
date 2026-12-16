@@ -1,6 +1,4 @@
-/* Standalone design tokens (SPEC.md §8.2, §13's deferred decision, fixed
-   in docs/superpowers/plans/2026-09-10-phase0-walking-skeleton.md's
-   Global Constraints). Not the portfolio's or loom's palette. */
+/* Design tokens. */
 :root{
   --ink:#05060B; --paper:#E9ECF4; --mute:#7C879C; --hair:rgba(255,255,255,.08);
   --match:#4ADE80; --violate:#FB4570;

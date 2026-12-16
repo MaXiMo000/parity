@@ -1,13 +1,7 @@
-"""Real OpenAPI 3.x ingestion: fetch a real spec, validate it, flatten
-its operations into node data with every `$ref` resolved inline.
-
-Real fetched specs (tests/fixtures/petstore-openapi.json, the standard
-Swagger Petstore example) use `$ref` for essentially every schema — a
-node's declared_request_schema/declared_response_schema would be useless
-to any consumer without also holding the whole document, so this resolves
-every local `#/...` pointer before a node is ever built. Local pointers
-only: no external file/URL refs (SPEC.md's own no-live-resolution
-discipline extends here)."""
+"""OpenAPI 3.x ingestion: fetch a spec, validate it, and flatten its
+operations into node data with every local `$ref` resolved inline, so a
+node's schemas are usable without the whole document. Local `#/...`
+pointers only; external file or URL refs are not followed."""
 
 from __future__ import annotations
 
@@ -54,9 +48,7 @@ def extract_base_path(spec: dict[str, Any]) -> str:
     (e.g. "/api/v3"), or "" if there's no servers entry or its url has no
     path component. A real request's full path must have this prefix
     stripped before matching against a Node's path_template, which is
-    stored relative to this base -- verified necessary against the real
-    Petstore fixture, whose own servers[0].url is "/api/v3" (SPEC.md
-    §7.2/§13)."""
+    stored relative to this base (Petstore's servers[0].url is "/api/v3")."""
     servers = spec.get("servers") or []
     if not servers:
         return ""
@@ -102,12 +94,9 @@ def parse_openapi(spec: dict[str, Any]) -> list[dict[str, Any]]:
     if the spec doesn't validate as real OpenAPI 3.x."""
     try:
         validate(spec)
-    except Exception as exc:  # noqa: BLE001 -- verified against the real library (2026-09-11): a
-        # missing/unrecognized version key raises ValidatorDetectError, a
-        # present-but-malformed spec raises OpenAPIValidationError -- the
-        # two share no common base except Exception itself (confirmed via
-        # their real __mro__), so this catches both deliberately rather
-        # than guessing at one specific class or import path.
+    except Exception as exc:  # noqa: BLE001 -- a missing version key raises ValidatorDetectError
+        # and a malformed spec raises OpenAPIValidationError; they share no
+        # base class but Exception.
         raise OpenAPIValidationError(f"not a valid OpenAPI document: {exc}") from exc
 
     nodes: list[dict[str, Any]] = []

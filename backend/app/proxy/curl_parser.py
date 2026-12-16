@@ -1,13 +1,7 @@
-"""Real curl-command parsing: a small hand-rolled parser over
-shlex.split, covering exactly the flag set SPEC.md §7.1 names as needed
-(-X/--request, -H/--header, -d/--data/--data-raw, -u/--user, -G,
--b/--cookie). `uncurl` (the existing library SPEC.md §7.1 said to try
-first) was evaluated directly against real devtools-shaped curl commands
-and found to genuinely conflate `-b` with `--data-binary` (real curl's
-`-b` is `--cookie`; confirmed via uncurl's own argparse source: `-b` is
-never mapped to cookies) and to have no `-G` support at all -- both flags
-this project explicitly needs. Not used; this hand-rolled parser is the
-real SPEC.md §13 decision, made against real data."""
+"""curl-command parsing: a small parser over shlex.split covering
+-X/--request, -H/--header, -d/--data/--data-raw, -u/--user, -G and
+-b/--cookie. Hand-rolled because `uncurl` maps `-b` to --data-binary
+(curl's `-b` is --cookie) and has no `-G` support."""
 
 from __future__ import annotations
 
@@ -22,7 +16,7 @@ class CurlParseError(Exception):
 
 def _set_header(headers: dict[str, str], key: str, value: str) -> None:
     """Sets headers[key] = value, but reuses an existing key that matches
-    case-insensitively -- real HTTP header names are case-insensitive, so
+    case-insensitively -- HTTP header names are case-insensitive, so
     a dict keyed by exact string would otherwise let e.g. a `-H
     'authorization: ...'` and a `-u user:pass`-derived `Authorization`
     header collide as two separate keys instead of one."""
@@ -36,11 +30,8 @@ def _set_header(headers: dict[str, str], key: str, value: str) -> None:
 def parse_curl(curl_command: str) -> dict[str, Any]:
     """Returns {"method": str, "url": str, "headers": dict[str, str],
     "body": str | None}. Anything outside the supported flag set is
-    ignored, not rejected -- a real devtools-exported curl command
-    carries many flags (--compressed, -s, --location) this tool has no
-    use for, and the real content this portfolio's own testing
-    discipline (SPEC.md §11) cares about is the ones it DOES support,
-    verified against real devtools-shaped input."""
+    ignored, not rejected: a devtools-exported curl command carries many
+    flags (--compressed, -s, --location) that don't change the request."""
     try:
         tokens = shlex.split(curl_command)
     except ValueError as exc:

@@ -1,7 +1,6 @@
-"""POST/GET /api/workspaces — real Phase 1 behavior: fetches or accepts a
-real OpenAPI spec, parses it for real (app/schema/openapi.py), persists
-workspace+nodes to real Postgres. Replaces Phase 0's fixture routes
-entirely."""
+"""Workspace routes: create a workspace from an OpenAPI or GraphQL schema
+(fetched by URL or pasted), list and read workspaces, and set or clear the
+workspace's stored credential."""
 
 from __future__ import annotations
 
@@ -23,9 +22,8 @@ router = APIRouter(prefix="/api/workspaces", tags=["workspaces"])
 
 
 @router.post("", status_code=201, dependencies=[Depends(require_csrf)])
-# 10/minute: this route fetches a real remote schema URL on the caller's
-# behalf (2026-09-18 security-hardening plan) -- the same "backend fires
-# real outbound traffic" abuse shape as the request-proxy route below.
+# Fetches a remote schema URL on the caller's behalf, so it is limited like
+# the request proxy.
 @limiter.limit("10/minute")
 def create_workspace(request: Request, payload: CreateWorkspaceRequest, session: Session = Depends(get_session), current_user: User = Depends(get_current_user)) -> dict:
     name = payload.name
@@ -104,9 +102,8 @@ def get_workspace(workspace_id: str, session: Session = Depends(get_session), cu
     ])
     virtual_nodes: list[dict] = []
     if workspace.schema_kind == "graphql":
-        # REST's own edges list stays untouched (compute_rest_edges above
-        # produces nothing for GraphQL nodes, since none of them carry a
-        # path_template) -- this only ever adds a new, parallel path.
+        # compute_rest_edges yields nothing for GraphQL nodes (no
+        # path_template), so these are the only edges.
         graphql_edges, virtual_nodes = compute_graphql_edges([
             {"id": n["id"], "type_name": n["type_name"], "field_name": n["field_name"],
              "declared_response_schema": n["declared_response_schema"]}

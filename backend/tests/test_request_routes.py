@@ -44,11 +44,8 @@ def test_send_a_real_request_that_matches_a_node_and_drifts(monkeypatch):
         "name": "Petstore", "schema_kind": "openapi", "raw_schema": FIXTURE,
     }).json()
 
-    # Missing photoUrls would ALSO be flagged (it's a required field on
-    # the real Pet schema) -- including it here isolates the assertion to
-    # the one real defect this test is about: id's wrong type. Verified
-    # against the real fixture's real Pet schema (2026-09-11): this exact
-    # body produces exactly one real jsonschema error, at $.id.
+    # photoUrls is required on Pet, so it's included to isolate the one
+    # defect under test: id's type.
     respx.get("https://93.184.216.34/api/v3/pet/1").mock(
         return_value=httpx.Response(200, json={"id": "not-an-int", "name": "Fido", "photoUrls": []})
     )
@@ -119,14 +116,7 @@ def test_send_rejects_a_non_string_body():
 
 
 def test_send_rejects_malformed_headers_instead_of_crashing():
-    # A real gap the Pydantic refactor (2026-09-18 security-hardening
-    # plan, Task 3) closed as a side effect, not the point of the task:
-    # the old manual `body.get("headers") or {}` had no type check at
-    # all, so a truthy non-dict headers value (e.g. a JSON array) would
-    # sail through and later crash with an unhandled 500 the first time
-    # something called `.items()` on it. SendRequestRequest's real
-    # `headers: dict[str, str]` type now rejects this cleanly at the
-    # door.
+    # A non-dict headers value (e.g. a JSON array) is a 422, not a 500.
     ws = client.post("/api/workspaces", json={
         "name": "x", "schema_kind": "openapi",
         "raw_schema": {"openapi": "3.0.0", "info": {"title": "t", "version": "1"}, "paths": {}},
@@ -191,10 +181,7 @@ def test_node_history_lists_that_nodes_drift_findings(monkeypatch):
         "name": "Petstore", "schema_kind": "openapi", "raw_schema": FIXTURE,
     }).json()
     node_id = next(n["id"] for n in client.get(f"/api/workspaces/{ws['id']}").json()["nodes"] if n["operation_id"] == "getPetById")
-    # photoUrls is required on the real Pet schema -- included here so
-    # this response is genuinely, fully valid against it (verified
-    # 2026-09-11), making "matched" the real, correct outcome, not an
-    # assumption.
+    # A fully valid Pet (photoUrls is required).
     respx.get("https://93.184.216.34/api/v3/pet/1").mock(return_value=httpx.Response(200, json={"id": 1, "name": "Fido", "photoUrls": []}))
     client.post(f"/api/workspaces/{ws['id']}/requests", json={
         "method": "GET", "url": "https://example.invalid/api/v3/pet/1", "headers": {}, "body": None,
@@ -258,11 +245,8 @@ def test_sensitive_headers_are_redacted_when_persisted_but_not_when_sent(monkeyp
 
 
 @respx.mock
-def test_send_against_a_graphql_workspace_now_matches_and_checks_drift(monkeypatch):
-    # Phase 2a's version of this test asserted GraphQL requests were
-    # honestly unverified_no_match (matching didn't exist yet). Phase 2b
-    # (this task) adds real GraphQL matching + drift-checking, so the
-    # same request against the same schema now genuinely matches.
+def test_send_against_a_graphql_workspace_matches_and_checks_drift(monkeypatch):
+
     _fake_getaddrinfo(monkeypatch)
     ws = client.post("/api/workspaces", json={
         "name": "Pets (GraphQL)", "schema_kind": "graphql",
@@ -349,11 +333,8 @@ def test_send_a_real_graphql_request_that_matches_and_drifts(monkeypatch):
 
 @respx.mock
 def test_a_request_to_an_unrelated_host_is_unverified_no_match_even_if_the_path_shape_matches(monkeypatch):
-    # The host-blind matching gap named in every HANDOFF section since
-    # Phase 2b: a request aimed at a completely different host than the
-    # workspace's own declared API must not be credited as verifying a
-    # node just because its path happens to look like one, once the
-    # workspace has a real declared source URL to check against.
+    # A request to a host other than the workspace's declared one is never
+    # credited to a node, even when its path matches.
     _fake_getaddrinfo(monkeypatch)
     respx.get("https://93.184.216.34/openapi.json").mock(return_value=httpx.Response(200, json=FIXTURE))
     ws = client.post("/api/workspaces", json={

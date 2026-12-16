@@ -43,8 +43,7 @@ def test_response_schema_is_the_first_2xx_only():
     nodes = parse_openapi(FIXTURE)
     by_op = {n["operation_id"]: n for n in nodes}
     add_pet = by_op["addPet"]
-    # addPet's real responses are 200/400/422/default -- only 200's schema
-    # should be stored (this plan's own stated simplification).
+    # addPet declares 200/400/422/default; the stored schema is 200's.
     assert add_pet["declared_response_schema"] is not None
     assert "$ref" not in json.dumps(add_pet["declared_response_schema"])
 

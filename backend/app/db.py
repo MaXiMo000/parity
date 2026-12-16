@@ -1,6 +1,5 @@
-"""Engine/session setup — sync SQLAlchemy (same reasoning as `loom`'s own
-app/db.py: routes are sync `def`s FastAPI runs in its own threadpool,
-nothing here is high-concurrency enough to need async SQLAlchemy)."""
+"""Engine and session setup. Sync SQLAlchemy: routes are plain `def`s that
+FastAPI runs in its threadpool."""
 
 from __future__ import annotations
 
@@ -17,10 +16,7 @@ DATABASE_URL = os.environ.get(
 engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
-# Fixed, not generated — every workspace belongs to this one real row
-# until Phase 3's real GitHub OAuth replaces it (SPEC.md's own Phase 1
-# section). A hardcoded UUID, not looked up by name, so it never depends
-# on insertion order.
+# A fixed UUID so the row never depends on insertion order.
 DEFAULT_USER_ID = "00000000-0000-0000-0000-000000000001"
 
 

@@ -6,10 +6,8 @@ services:
       POSTGRES_PASSWORD: parity
       POSTGRES_DB: parity
     ports:
-      # 127.0.0.1 is load-bearing, not decoration (same lesson recur's own
-      # docker-compose.yml and loom's copy of it already learned) — plain
-      # "5441:5432" binds 0.0.0.0. 5441 avoids colliding with a locally
-      # installed Postgres or loom's own dev instance on 5439.
+      # Bound to 127.0.0.1: plain "5441:5432" would listen on every
+      # interface. 5441 avoids clashing with a local Postgres on 5432.
       - "127.0.0.1:5441:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data

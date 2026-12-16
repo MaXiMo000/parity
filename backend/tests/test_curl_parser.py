@@ -2,9 +2,8 @@ import pytest
 
 from app.proxy.curl_parser import CurlParseError, parse_curl
 
-# Shaped exactly like a real Chrome DevTools "Copy as cURL (bash)" export
-# for a POST with a bearer token and a JSON body (SPEC.md §11: tested
-# against a real devtools shape, not a hand-typed minimal example).
+# Shaped like a Chrome DevTools "Copy as cURL (bash)" export for a POST
+# with a bearer token and a JSON body.
 DEVTOOLS_POST = """curl 'https://api.example.com/v1/pets' \\
   -H 'authority: api.example.com' \\
   -H 'accept: application/json' \\

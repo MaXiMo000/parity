@@ -1,10 +1,7 @@
-"""The real adversarial proof CSRF protection actually holds (2026-09-18
-security-hardening plan): a mutating route must reject a request with no
-token, a wrong token, or a token that belongs to a different session --
-and must accept the real one. login_as (conftest.py) sets a correct
-X-CSRF-Token as a default header on its client, which is why every other
-test file in this suite doesn't need to think about this at all; this
-file is the one place that deliberately breaks that default."""
+"""CSRF protection: a mutating route rejects a missing token, a wrong
+token, or another session's token, and accepts the right one. login_as
+(conftest.py) sets a correct X-CSRF-Token on its client; this file
+deliberately breaks that default."""
 
 import json
 from pathlib import Path

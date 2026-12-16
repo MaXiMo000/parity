@@ -1,6 +1,5 @@
-"""The real outbound request-execution proxy (SPEC.md §6 step 5, §7.3):
-fires a real HTTP request to a real target, through the same SSRF-pinned
-guard every other outbound fetch in this backend uses."""
+"""The outbound request proxy: sends a request to the target API through
+the same SSRF-pinned guard every other outbound fetch uses."""
 
 from __future__ import annotations
 

@@ -1,7 +1,5 @@
-"""The adversarial pass SPEC.md §11 requires once Phase 2's real
-request-firing exists: prove the SSRF boundary actually holds, not just
-that it's present. Also covers the redirect-credential-stripping
-behavior added in this plan (Task 1)."""
+"""Adversarial tests for the SSRF guard: the boundary holds (not just
+exists), including credential stripping on a cross-host redirect."""
 
 import socket
 
@@ -121,9 +119,7 @@ def test_send_pinned_strips_the_body_on_a_cross_host_redirect(monkeypatch):
 
 @respx.mock
 def test_send_pinned_returns_the_real_body_unchanged_for_a_normal_response(monkeypatch):
-    # The streaming rewrite (2026-09-18 security-hardening plan) must not
-    # corrupt or truncate an ordinary, well-under-the-cap response --
-    # this is the real regression check for that rewrite.
+    # Streaming must not corrupt or truncate an ordinary response.
     monkeypatch.setattr(
         socket, "getaddrinfo",
         lambda *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))],

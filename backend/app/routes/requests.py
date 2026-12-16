@@ -1,8 +1,7 @@
-"""Real request execution (SPEC.md §6 steps 4-8, §7.6): fires a real
-request through the SSRF-guarded proxy, matches it to a known REST or
-GraphQL Node, validates the real response against that node's declared
-schema, and persists Request/Response/DriftFinding with headers redacted
-before storage. Replaces Phase 0/1's honest 501 entirely."""
+"""Request execution: fires a request through the SSRF-guarded proxy,
+matches it to a REST or GraphQL node, checks the response against that
+node's declared contract, and stores Request/Response/DriftFinding with
+sensitive headers redacted."""
 
 from __future__ import annotations
 
@@ -39,12 +38,8 @@ def _safe_json(text: str | None) -> Any:
 
 
 @router.post("/{workspace_id}/requests", status_code=201, dependencies=[Depends(require_csrf)])
-# 20/minute: this route fires a real outbound HTTP request through the
-# SSRF-guarded proxy on the caller's behalf -- the exact abuse shape
-# named in the 2026-09-18 security-hardening plan (a logged-in session
-# using parity's own backend as a request-amplifier against a third
-# party). aliased as FastAPIRequest since `Request` above is the ORM
-# model, not Starlette's.
+# Limited because each call sends outbound traffic to a third party.
+# Starlette's Request is imported as FastAPIRequest; `Request` is the model.
 @limiter.limit("20/minute")
 def send_request(request: FastAPIRequest, workspace_id: str, payload: SendRequestRequest, session: Session = Depends(get_session), current_user: User = Depends(get_current_user)) -> dict:
     workspace = get_owned_workspace(workspace_id, current_user, session)
@@ -69,11 +64,8 @@ def send_request(request: FastAPIRequest, workspace_id: str, payload: SendReques
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     node: Node | None = None
-    # A request whose real destination isn't the workspace's own declared
-    # API host is never matched to a node, regardless of how well its
-    # path/body shape happens to line up (see same_declared_host's own
-    # docstring -- this closes the host-blind matching gap named in every
-    # HANDOFF section since Phase 2b).
+    # A request sent anywhere but the workspace's declared host never
+    # matches a node, however well its path or body lines up.
     if same_declared_host(url, workspace.schema_source):
         if workspace.schema_kind == "openapi":
             node_dicts = [
@@ -94,13 +86,8 @@ def send_request(request: FastAPIRequest, workspace_id: str, payload: SendReques
 
     persisted_headers = redact_headers(headers)
     if workspace.credential_header_name:
-        # redact_headers only knows a fixed set of well-known header
-        # names -- a user-chosen credential header (e.g. the project's
-        # own Petstore fixture uses "api_key", not "Authorization") isn't
-        # in that set, so it must be explicitly redacted here too, or the
-        # real decrypted secret would be written to the database
-        # verbatim (a real gap found and closed during this plan's own
-        # self-review, not left for a task review to catch).
+        # redact_headers knows a fixed set of names; the workspace's own
+        # credential header (e.g. Petstore's "api_key") must be redacted too.
         for _key in list(persisted_headers):
             if _key.lower() == workspace.credential_header_name.lower():
                 persisted_headers[_key] = "[REDACTED]"
@@ -124,7 +111,7 @@ def send_request(request: FastAPIRequest, workspace_id: str, payload: SendReques
         if resp.status_code == 204:
             status, detail = "unverified_no_schema", "204 No Content has no body to validate against a declared schema"
         elif not (200 <= resp.status_code < 300):
-            status, detail = "unverified_no_schema", f"non-2xx response ({resp.status_code}); only 2xx response schemas are declared (SPEC.md §7.2)"
+            status, detail = "unverified_no_schema", f"non-2xx response ({resp.status_code}); only 2xx response schemas are checked"
         elif node.kind == "graphql_field":
             status, detail = check_graphql_drift(node.declared_response_schema, resp.text)
         else:

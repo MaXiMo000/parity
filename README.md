@@ -20,8 +20,6 @@ its own contract (a field goes nullable, a status narrows) and nothing
 tells you. parity checks the promise against the reality, every time you
 send a request.
 
-Full design rationale, scope cuts, and data model: [`SPEC.md`](SPEC.md).
-
 ## What's real right now
 
 Both REST (OpenAPI) and GraphQL are fully wired end to end:
@@ -45,9 +43,6 @@ Both REST (OpenAPI) and GraphQL are fully wired end to end:
 
 ## What v1 deliberately does not do
 
-Stated plainly, not silently skipped — see `SPEC.md` §4 for the full
-reasoning:
-
 - No schema inference from traffic alone — no schema, no check.
 - No mock servers, no load/performance testing, no CI-runner integration.
 - No team/org sharing — workspaces are single-user.
@@ -57,9 +52,6 @@ reasoning:
 - GraphQL mode renders nodes with no edges yet (a real type-relationship
   layout is future frontend work); node size doesn't yet reflect real
   call frequency even though the backend already tracks it.
-
-`HANDOFF.md` has the full, honest phase-by-phase account of what's built
-and what's explicitly still open.
 
 ## Stack
 
@@ -93,7 +85,7 @@ cd frontend && npm install && npm run dev   # http://localhost:5173
 
 The dev-default `GITHUB_CLIENT_ID=dev`/`GITHUB_CLIENT_SECRET=dev` above
 let the app boot and every non-auth route work, but real GitHub login
-needs a real registered OAuth app — see [`AUTH_SETUP.md`](AUTH_SETUP.md)
+needs a real registered OAuth app — see [`docs/github-oauth.md`](docs/github-oauth.md)
 for the exact one-time steps, including the real `FERNET_KEY` a real
 deploy also needs.
 
@@ -106,7 +98,7 @@ cd frontend && npx vitest run
 
 ## Deploying
 
-[`DEPLOY.md`](DEPLOY.md) — a Render blueprint (`render.yaml`) deploys the
+[`docs/deploy.md`](docs/deploy.md) — a Render blueprint (`render.yaml`) deploys the
 backend, frontend, and a managed Postgres instance in one shot; that file
 covers the manual steps (registering a production OAuth app, generating
 secrets) a blueprint can't do for you.

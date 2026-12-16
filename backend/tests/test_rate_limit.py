@@ -1,8 +1,5 @@
-"""The real adversarial proof the rate limiter actually holds (2026-09-18
-security-hardening plan) -- conftest.py disables the limiter globally so
-the rest of this suite's shared TestClient doesn't trip it; this file
-re-enables it deliberately and resets its storage before/after so it
-never leaks state into any other test file."""
+"""The rate limiter holds. conftest.py disables it globally; this file
+re-enables it and resets its storage before and after each test."""
 
 import json
 from pathlib import Path

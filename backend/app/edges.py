@@ -1,7 +1,5 @@
-"""REST edges for the 3D graph (SPEC.md §8.3's "tree/force-graph by path
-and tag"): purely derived from path_template, never persisted -- nothing
-here needs its own migration or table, it's recomputed whenever a
-workspace's graph is served."""
+"""REST edges for the 3D graph, derived from path_template on every serve
+(never persisted)."""
 
 from __future__ import annotations
 

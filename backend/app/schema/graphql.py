@@ -1,9 +1,6 @@
-"""Real GraphQL ingestion: live introspection over HTTP, or a pasted SDL
-document, both producing the same flat node list Postgres persists. Mirrors
-app/schema/openapi.py's shape (fetch/parse, one Node per operation) applied
-to GraphQL's own shape: one Node per field reachable from Query/Mutation
-(SPEC.md §7.2 — Subscription is a different, streaming transport shape,
-out of scope for v1)."""
+"""GraphQL ingestion: live introspection over HTTP, or a pasted SDL
+document, both producing one node per Query/Mutation field. Subscriptions
+use a streaming transport and are out of scope."""
 
 from __future__ import annotations
 
@@ -33,10 +30,7 @@ class GraphQLValidationError(Exception):
 def fetch_introspection(source: str) -> dict[str, Any]:
     """`source` is a GraphQL endpoint URL. POSTs the standard
     introspection query and returns its `data` payload -- the same shape
-    `parse_graphql` accepts directly. Reuses `app.proxy.ssrf_guard`'s
-    `send_pinned` (same DNS-pinning + SSRF-baseline reasoning, SPEC.md §7.3,
-    applied to this new fetch surface) rather than a second,
-    independently-drifting copy."""
+    `parse_graphql` accepts directly. Sent through the SSRF guard."""
     resp = send_pinned("POST", source, GraphQLFetchError, json={"query": get_introspection_query()})
     if resp.status_code != 200:
         raise GraphQLFetchError(f"{source} returned HTTP {resp.status_code}")
@@ -58,9 +52,8 @@ def _describe_type(t: Any) -> dict[str, Any]:
     """Flattens a graphql-core type object into a small JSON-safe shape:
     {"kind": "NAMED", "name": "...", "nullable": bool} or, for a list,
     {"kind": "LIST", "of": <nested>, "nullable": bool}. NonNull unwraps to
-    its inner type with nullable=False -- verified against the real
-    library (2026-09-11): GraphQLNonNull never wraps another GraphQLNonNull,
-    so one unwrap per level is exact, not an approximation."""
+    its inner type with nullable=False (GraphQLNonNull never wraps another
+    GraphQLNonNull, so one unwrap per level is exact)."""
     if isinstance(t, GraphQLNonNull):
         inner = _describe_type(t.of_type)
         inner["nullable"] = False
@@ -74,22 +67,17 @@ def parse_graphql(schema_input: dict[str, Any] | str) -> list[dict[str, Any]]:
     """`schema_input` is either a pasted SDL document (str) or an
     introspection result's `data` payload (dict, e.g. fetch_introspection's
     return value). Returns a flat list of node dicts, one per field
-    reachable from Query or Mutation (Subscription out of scope, SPEC.md
-    §7.2). Raises GraphQLValidationError if the input doesn't build into a
-    real schema."""
+    of Query or Mutation. Raises GraphQLValidationError if the input
+    doesn't build into a schema."""
     try:
         schema = (
             build_schema(schema_input)
             if isinstance(schema_input, str)
             else build_client_schema(schema_input)
         )
-    except Exception as exc:  # noqa: BLE001 -- verified against the real library (2026-09-11):
-        # build_schema raises GraphQLSyntaxError on bad SDL; build_client_schema
-        # raises TypeError on a malformed payload and KeyError on one missing
-        # required keys (e.g. no "types" list) -- three types sharing no
-        # common base except Exception itself (confirmed via their real
-        # __mro__), so this catches all three deliberately rather than
-        # guessing at one specific class or import path.
+    except Exception as exc:  # noqa: BLE001 -- build_schema raises GraphQLSyntaxError,
+        # build_client_schema raises TypeError or KeyError on a malformed
+        # payload; they share no base class but Exception.
         raise GraphQLValidationError(f"not a valid GraphQL schema: {exc}") from exc
 
     nodes: list[dict[str, Any]] = []

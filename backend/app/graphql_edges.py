@@ -1,14 +1,9 @@
-"""GraphQL edges for the 3D graph (SPEC.md §8.3's "graph by type
-relationships -- Query and Mutation as roots, fields fanning out to the
-types they return"): purely derived from each node's own type_name and
-declared_response_schema, never persisted -- same "recomputed on every
-serve" discipline as app/edges.py's REST path, applied to GraphQL's own
-shape.
+"""GraphQL edges for the 3D graph: Query and Mutation as roots, fields
+fanning out to the types they return. Derived on every serve from each
+node's type_name and declared_response_schema (never persisted).
 
-Only root-type fields exist as real Node rows (Phase 1b's own stated
-scope -- a returned type's own fields are never parsed or stored), so
-there is no real Node to represent e.g. the "Country" type itself. This
-module fills that gap with synthetic, non-persisted "hub" nodes: one per
+Only root-type fields are Node rows, so there is no Node for a returned
+type such as "Country". This module adds synthetic "hub" nodes: one per
 root (Query/Mutation) and one per distinct *non-scalar* return type. A
 scalar-returning field (String/Int/Float/ID/Boolean) gets an edge to its
 root hub only -- two fields that both happen to return a bare String
@@ -22,9 +17,8 @@ _SCALARS = frozenset({"String", "Int", "Float", "ID", "Boolean"})
 
 
 def _leaf_type_name(descriptor: dict | None) -> str | None:
-    """Unwraps a declared_response_schema type descriptor (app/schema/
-    graphql.py's _describe_type shape) through any LIST nesting down to
-    its real NAMED type name."""
+    """Unwraps a type descriptor (app/schema/graphql.py's _describe_type
+    shape) through any LIST nesting down to its NAMED type name."""
     while descriptor and descriptor.get("kind") == "LIST":
         descriptor = descriptor.get("of")
     return (descriptor or {}).get("name")

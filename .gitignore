@@ -19,3 +19,9 @@ dist-ssr/
 
 # OS
 .DS_Store
+
+# Local-only notes and assistant files
+.dev/
+CLAUDE.md
+CLAUDE.local.md
+.claude/

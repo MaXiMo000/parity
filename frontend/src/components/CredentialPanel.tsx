@@ -2,9 +2,8 @@ import { useState } from 'react'
 import { clearCredential, setCredential, type Workspace } from '../api'
 import { useModalPanel } from '../lib/useModalPanel'
 
-/** A write-only credential form: once saved, the real value is never
- * shown again (matching real secret-manager UI conventions) -- only
- * whether one is currently set, and under which header name. */
+/** A write-only credential form: once saved, the value is never shown
+ * again, only whether one is set and under which header name. */
 export function CredentialPanel({ workspace, onClose, onSaved }: {
   workspace: Workspace
   onClose: () => void

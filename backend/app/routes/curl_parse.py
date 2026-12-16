@@ -1,4 +1,4 @@
-"""POST /api/curl-parse -- no side effects, just parses (SPEC.md §7.6)."""
+"""POST /api/curl-parse: parses a curl command, no side effects."""
 
 from __future__ import annotations
 

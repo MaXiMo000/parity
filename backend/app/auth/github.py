@@ -1,11 +1,7 @@
-"""Real GitHub OAuth (the standard authorization-code flow, SPEC.md
-§7.4): builds the real authorize URL, exchanges a real code for a real
-access token, and fetches the real authenticated user's GitHub profile.
-These three calls all target GitHub's own fixed, well-known endpoints
-(never a user-supplied URL), so they use plain httpx directly rather
-than the SSRF-guarded send_pinned -- that guard exists for arbitrary
-user-supplied target APIs (SPEC.md §7.3), not for calls this backend's
-own code always sends to the same hardcoded host."""
+"""GitHub OAuth (authorization-code flow): builds the authorize URL,
+exchanges the code for an access token, and fetches the user's profile.
+All three calls go to fixed GitHub hosts, never a user-supplied URL, so
+they use plain httpx rather than the SSRF-guarded send_pinned."""
 
 from __future__ import annotations
 
@@ -40,7 +36,7 @@ def build_authorize_url(redirect_uri: str, state: str) -> str:
 
 
 def exchange_code_for_token(code: str, redirect_uri: str) -> str:
-    """Returns the real access token. Raises GitHubOAuthError on any
+    """Returns the access token. Raises GitHubOAuthError on any
     failure (network, or GitHub itself rejecting the code)."""
     try:
         resp = httpx.post(
@@ -66,7 +62,7 @@ def exchange_code_for_token(code: str, redirect_uri: str) -> str:
 
 
 def fetch_github_user(access_token: str) -> dict[str, Any]:
-    """Returns the real {"id": int, "login": str, ...} profile. Raises
+    """Returns the {"id": int, "login": str, ...} profile. Raises
     GitHubOAuthError on any failure."""
     try:
         resp = httpx.get(

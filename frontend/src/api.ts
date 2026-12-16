@@ -18,11 +18,9 @@ export interface Edge {
   to_node: string
 }
 
-// Non-persisted, view-only graph landmarks (SPEC.md §8.3: "Query and
-// Mutation as roots, fields fanning out to the types they return") --
-// never a real, sendable API operation, so deliberately kept out of
-// `Node`/`nodes` rather than shoehorned in with null REST/GraphQL fields.
-// Always empty for an OpenAPI workspace.
+// View-only GraphQL graph landmarks (Query/Mutation roots and returned
+// types). Not sendable operations, so kept out of `nodes`. Always empty for
+// an OpenAPI workspace.
 export interface VirtualNode {
   id: string
   label: string
@@ -82,25 +80,17 @@ export interface CurrentUser {
   csrf_token: string
 }
 
-// Split-origin deploys (frontend and backend on different real domains,
-// per SPEC.md's own deploy-readiness goal, Phase 3c) need an absolute
-// backend URL -- same-origin local dev keeps working unchanged because
-// an empty prefix plus Vite's dev-server proxy (vite.config.ts) resolves
-// '/api/...' exactly as before. Set VITE_API_BASE_URL at build time (see
-// DEPLOY.md) for a real split-origin deploy; leave it unset for local dev.
+// A split-origin deploy needs the absolute backend URL, set at build time
+// via VITE_API_BASE_URL (docs/deploy.md). Unset, '/api/...' stays relative
+// and Vite's dev-server proxy forwards it.
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
 
 export const GITHUB_LOGIN_URL = `${API_BASE}/api/auth/github/login`
 
-// The anti-CSRF double-submit token (2026-09-18 security-hardening plan,
-// backend/app/auth/dependencies.py::require_csrf): the backend's session
-// cookie is SameSite=None in production (required for this split-origin
-// deploy), which removes the CSRF protection SameSite=Lax would
-// otherwise give for free -- every mutating route now requires this
-// header to match the value the session itself carries. Held in module
-// state, not React state: every api.ts function needs it, and it has no
-// UI of its own to re-render for. Set once per real login (getCurrentUser),
-// cleared on logout so a stale value never outlives its session.
+// The double-submit CSRF token (backend/app/auth/dependencies.py
+// require_csrf) every mutating route requires as a header. Module state,
+// not React state: every call here needs it and nothing renders it. Set by
+// getCurrentUser, cleared on logout.
 let csrfToken: string | null = null
 
 function csrfHeaders(): Record<string, string> {

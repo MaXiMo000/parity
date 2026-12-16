@@ -102,7 +102,7 @@ export function App() {
         </div>
 
         {!workspace && !error && (
-          <p className="idle-hint">Paste a real OpenAPI or GraphQL URL above to build its 3D map.</p>
+          <p className="idle-hint">Paste an OpenAPI or GraphQL URL above to build its 3D map.</p>
         )}
         {error && <p className="idle-hint idle-hint--error">{error}</p>}
 

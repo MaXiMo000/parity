@@ -101,7 +101,7 @@ def test_list_and_get_real_workspace():
     for e in got["edges"]:
         assert e["from_node"] in node_ids
         assert e["to_node"] in node_ids
-    # real field names, matching SPEC.md §7.5
+    # the node fields the frontend reads
     sample = got["nodes"][0]
     for key in ("id", "kind", "method", "path_template", "operation_id",
                 "declared_request_schema", "declared_response_schema", "call_count"):
@@ -146,11 +146,9 @@ def test_create_workspace_from_a_pasted_graphql_sdl():
 
 @respx.mock
 def test_create_workspace_from_a_real_graphql_url(monkeypatch):
-    # Reuses the same real, live-fetched introspection fixture Task 1's
-    # test_graphql_schema.py verifies parse_graphql against directly --
-    # a hand-rolled minimal introspection payload risks being rejected by
-    # build_client_schema for a reason never actually checked against the
-    # real library (e.g. a missing built-in scalar type entry).
+    # A real introspection result (also used by test_graphql_schema.py);
+    # a hand-rolled payload could fail build_client_schema for unrelated
+    # reasons.
     monkeypatch.setattr(
         socket, "getaddrinfo",
         lambda *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))],
@@ -210,7 +208,7 @@ def test_set_credential_requires_both_fields():
     assert r.status_code == 422
 
 
-def test_workspace_without_a_credential_reports_it_honestly():
+def test_workspace_without_a_credential_reports_has_credential_false():
     ws = client.post("/api/workspaces", json={
         "name": "x", "schema_kind": "openapi",
         "raw_schema": {"openapi": "3.0.0", "info": {"title": "t", "version": "1"}, "paths": {}},

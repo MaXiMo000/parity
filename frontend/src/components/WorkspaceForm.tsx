@@ -1,10 +1,8 @@
 import { useState } from 'react'
 
-/** The real "give it a schema" entry point (SPEC.md §6 step 1) — a real
- * OpenAPI or GraphQL URL, submitted for real parsing. This form only
- * supports a URL today; raw-schema/SDL paste (`createWorkspace`'s
- * `rawSchema` branch) is a real, supported backend capability with no UI
- * yet. */
+/** Creates a workspace from an OpenAPI or GraphQL URL. The backend also
+ * accepts a pasted schema (`createWorkspace`'s `rawSchema` branch), which
+ * has no UI yet. */
 export function WorkspaceForm({ onCreate, busy }: {
   onCreate: (name: string, kind: 'openapi' | 'graphql', url: string) => void
   busy: boolean

@@ -1,13 +1,8 @@
-"""Validates a real GraphQL response against a node's declared return
-type (SPEC.md §6 step 7, GraphQL side; §13's "lighter custom shape-check"
-option, chosen over graphql-core's execution-result validation machinery
--- that needs real resolvers this project doesn't have). Checks scalar
-leaf types precisely and null-appropriateness at every level; a custom
-object/enum type is only checked for presence and null-appropriateness,
-not deep-validated field-by-field, since declared_response_schema only
-stores that field's own return-type descriptor (Phase 1b), not a full
-recursive schema of the type it names -- a real, stated v1 scope
-boundary, not silently implied as deeper than it is."""
+"""Checks a GraphQL response against a node's declared return type: scalar
+leaf types and nullability at every list level. A custom object or enum is
+only checked for presence and nullability, since declared_response_schema
+stores the field's own return-type descriptor, not the named type's
+fields."""
 
 from __future__ import annotations
 
@@ -43,15 +38,9 @@ def _check_type_shape(value: Any, descriptor: dict[str, Any], path: str) -> str 
         if not check(value):
             return f"{path}: expected {name}, got {type(value).__name__}"
         return None
-    # A non-scalar NAMED type is a custom object or enum. v1 doesn't
-    # deep-validate an object's OWN fields (see this module's docstring)
-    # -- but a bare scalar/list sitting where an object or enum was
-    # declared IS a real shape violation, not a depth question. The type
-    # descriptor can't distinguish "object" from "enum" by name alone
-    # (Phase 1b's _describe_type doesn't capture that), so both a dict
-    # (an object) and a str (an enum value, which always serializes as a
-    # string) are accepted -- only something that's neither is rejected
-    # (Phase 2b's final review, finding I3, reproduced live).
+    # A non-scalar NAMED type is a custom object or enum; the descriptor
+    # can't tell which, so a dict (object) or str (enum value) passes and
+    # anything else is a violation.
     if not isinstance(value, (dict, str)):
         return f"{path}: expected an object or enum value for {name}, got {type(value).__name__}"
     return None
@@ -70,17 +59,12 @@ def check_graphql_drift(declared_response_schema: dict[str, Any] | None, respons
         return "violated", "response body is not a JSON object"
     data = payload.get("data")
     if payload.get("errors") and not isinstance(data, dict):
-        # The request itself was rejected before execution (a real GraphQL
-        # validation error, e.g. "must have a selection of subfields" on
-        # the request-builder's own default no-argument skeleton) -- this
-        # is a request-shaped failure, not evidence the target's response
-        # doesn't match its declared schema. Honest unverified, not a
-        # guessed "violated" (Phase 2b's final review, finding I1,
-        # reproduced live against the real countries GraphQL API).
+        # The request was rejected before execution (e.g. "must have a
+        # selection of subfields"): a request problem, not evidence about
+        # the response contract.
         return "unverified_no_schema", f"the request was rejected before execution (no data returned): {payload['errors']}"
     if payload.get("errors"):
-        # Errors alongside REAL partial data (a genuine execution-time
-        # failure on some fields) is still a real drift signal.
+        # Errors alongside partial data: an execution-time failure.
         return "violated", f"response contained GraphQL errors: {payload['errors']}"
     if not isinstance(data, dict) or not data:
         return "violated", "response has no 'data' field to check"
