@@ -10,13 +10,15 @@ from sqlalchemy.orm import Session
 from app.auth.dependencies import get_current_user, get_owned_workspace, require_csrf
 from app.crypto import encrypt_credential
 from app.db import get_session
+from app.demo import require_writable
 from app.edges import compute_rest_edges
 from app.graphql_edges import compute_graphql_edges
-from app.models import Node, User, Workspace
+from app.models import User, Workspace
 from app.ratelimit import limiter
+from app.schema.build import build_workspace
+from app.schema.graphql import GraphQLFetchError, GraphQLValidationError, build_graphql_schema, example_query, fetch_introspection
+from app.schema.openapi import OpenAPIFetchError, OpenAPIValidationError, fetch_spec
 from app.schemas import CreateWorkspaceRequest, SetCredentialRequest
-from app.schema.graphql import GraphQLFetchError, GraphQLValidationError, fetch_introspection, parse_graphql
-from app.schema.openapi import OpenAPIFetchError, OpenAPIValidationError, extract_base_path, fetch_spec, parse_openapi
 
 router = APIRouter(prefix="/api/workspaces", tags=["workspaces"])
 
@@ -26,13 +28,11 @@ router = APIRouter(prefix="/api/workspaces", tags=["workspaces"])
 # the request proxy.
 @limiter.limit("10/minute")
 def create_workspace(request: Request, payload: CreateWorkspaceRequest, session: Session = Depends(get_session), current_user: User = Depends(get_current_user)) -> dict:
-    name = payload.name
-    schema_kind = payload.schema_kind
+    require_writable(current_user)
     url = payload.schema_source_url
     raw = payload.raw_schema
 
-    base_path = ""
-    if schema_kind == "openapi":
+    if payload.schema_kind == "openapi":
         if url:
             try:
                 spec = fetch_spec(url)
@@ -40,11 +40,6 @@ def create_workspace(request: Request, payload: CreateWorkspaceRequest, session:
                 raise HTTPException(status_code=502, detail=str(exc)) from exc
         else:
             spec = raw
-        try:
-            parsed_nodes = parse_openapi(spec)
-        except OpenAPIValidationError as exc:
-            raise HTTPException(status_code=422, detail=f"invalid OpenAPI spec: {exc}") from exc
-        base_path = extract_base_path(spec)
     else:
         if url:
             try:
@@ -57,24 +52,18 @@ def create_workspace(request: Request, payload: CreateWorkspaceRequest, session:
                     status_code=422, detail="raw_schema for schema_kind='graphql' must be an SDL string"
                 )
             spec = raw
-        try:
-            parsed_nodes = parse_graphql(spec)
-        except GraphQLValidationError as exc:
-            raise HTTPException(status_code=422, detail=f"invalid GraphQL schema: {exc}") from exc
 
-    workspace = Workspace(
-        user_id=current_user.id, name=name, schema_kind=schema_kind,
-        schema_source=url or "pasted", raw_schema=spec, base_path=base_path,
-    )
+    try:
+        workspace = build_workspace(current_user.id, payload.name, payload.schema_kind, url or "pasted", spec)
+    except OpenAPIValidationError as exc:
+        raise HTTPException(status_code=422, detail=f"invalid OpenAPI spec: {exc}") from exc
+    except GraphQLValidationError as exc:
+        raise HTTPException(status_code=422, detail=f"invalid GraphQL schema: {exc}") from exc
     session.add(workspace)
-    session.flush()
-
-    for pn in parsed_nodes:
-        session.add(Node(workspace_id=workspace.id, **pn))
     session.commit()
 
     return {"id": workspace.id, "name": workspace.name, "schema_kind": workspace.schema_kind,
-            "node_count": len(parsed_nodes)}
+            "node_count": len(workspace.nodes)}
 
 
 @router.get("")
@@ -87,12 +76,15 @@ def list_workspaces(session: Session = Depends(get_session), current_user: User 
 def get_workspace(workspace_id: str, session: Session = Depends(get_session), current_user: User = Depends(get_current_user)) -> dict:
     workspace = get_owned_workspace(workspace_id, current_user, session)
 
+    # A starter query per GraphQL field, pre-filled by the request builder.
+    schema = build_graphql_schema(workspace.raw_schema) if workspace.schema_kind == "graphql" else None
     node_dicts = [
         {
             "id": n.id, "kind": n.kind, "method": n.method, "path_template": n.path_template,
             "operation_id": n.operation_id, "type_name": n.type_name, "field_name": n.field_name,
             "declared_request_schema": n.declared_request_schema,
             "declared_response_schema": n.declared_response_schema, "call_count": n.call_count,
+            "example_query": example_query(schema, n.type_name, n.field_name) if schema else None,
         }
         for n in workspace.nodes
     ]
@@ -124,6 +116,7 @@ def get_workspace(workspace_id: str, session: Session = Depends(get_session), cu
 
 @router.put("/{workspace_id}/credential", dependencies=[Depends(require_csrf)])
 def set_credential(workspace_id: str, payload: SetCredentialRequest, session: Session = Depends(get_session), current_user: User = Depends(get_current_user)) -> dict:
+    require_writable(current_user)
     workspace = get_owned_workspace(workspace_id, current_user, session)
     workspace.credential_header_name = payload.header_name
     workspace.encrypted_credential = encrypt_credential(payload.value)
@@ -133,6 +126,7 @@ def set_credential(workspace_id: str, payload: SetCredentialRequest, session: Se
 
 @router.delete("/{workspace_id}/credential", dependencies=[Depends(require_csrf)])
 def clear_credential(workspace_id: str, session: Session = Depends(get_session), current_user: User = Depends(get_current_user)) -> dict:
+    require_writable(current_user)
     workspace = get_owned_workspace(workspace_id, current_user, session)
     workspace.credential_header_name = None
     workspace.encrypted_credential = None

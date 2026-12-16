@@ -9,6 +9,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from app.body_limit import MaxBodySizeMiddleware
 from app.db import SessionLocal, ensure_default_user
+from app.demo import demo_enabled, ensure_demo_workspaces
 from app.ratelimit import limiter
 from app.routes.auth import router as auth_router
 from app.routes.workspaces import router as workspaces_router
@@ -25,13 +26,17 @@ _IS_PRODUCTION = PARITY_ENV == "production"
 
 if _IS_PRODUCTION and os.environ.get("SESSION_SECRET_KEY") is None:
     raise RuntimeError("SESSION_SECRET_KEY is required when PARITY_ENV=production (see docs/deploy.md)")
-for _required_var in ("GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "GITHUB_CALLBACK_URL", "FERNET_KEY"):
-    if os.environ.get(_required_var) is None:
-        raise RuntimeError(f"{_required_var} is required (see docs/github-oauth.md) -- refusing to boot without it")
+# GitHub sign-in (and the credential store behind it) is required, except
+# in demo mode, where it is optional but all-or-nothing.
+_SIGN_IN_VARS = ("GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "GITHUB_CALLBACK_URL", "FERNET_KEY")
+if not demo_enabled() or any(os.environ.get(v) for v in _SIGN_IN_VARS):
+    for _required_var in _SIGN_IN_VARS:
+        if not os.environ.get(_required_var):
+            raise RuntimeError(f"{_required_var} is required (see docs/github-oauth.md) -- refusing to boot without it")
 
 # Validate FERNET_KEY at boot too, so a malformed key fails here instead of
 # on the first encrypt/decrypt call.
-if os.environ.get("FERNET_KEY") is not None:
+if os.environ.get("FERNET_KEY"):
     from cryptography.fernet import Fernet
     try:
         Fernet(os.environ["FERNET_KEY"].encode("utf-8"))
@@ -44,6 +49,8 @@ async def lifespan(app: FastAPI):
     session = SessionLocal()
     try:
         ensure_default_user(session)
+        if demo_enabled():
+            ensure_demo_workspaces(session)
     finally:
         session.close()
     yield

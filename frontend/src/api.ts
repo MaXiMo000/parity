@@ -11,6 +11,8 @@ export interface Node {
   declared_request_schema: Record<string, unknown> | null
   declared_response_schema: Record<string, unknown> | null
   call_count: number
+  /** GraphQL fields only: a starter query that validates against the schema. */
+  example_query: string | null
 }
 
 export interface Edge {
@@ -46,10 +48,11 @@ export interface WorkspaceSummary {
   schema_kind: Workspace['schema_kind']
 }
 
+/** Ids are null for the public demo, which never stores requests. */
 export interface SendResult {
-  request: { id: string; node_id: string | null; method: string; url: string }
-  response: { id: string; status_code: number; body: unknown; latency_ms: number }
-  drift_finding: { id: string; status: DriftStatus; detail: string | null }
+  request: { id: string | null; node_id: string | null; method: string; url: string }
+  response: { id: string | null; status_code: number; body: unknown; latency_ms: number }
+  drift_finding: { id: string | null; status: DriftStatus; detail: string | null }
 }
 
 export interface CurlParseResult {
@@ -77,7 +80,10 @@ export interface RequestHistoryEntry {
 export interface CurrentUser {
   id: string
   username: string
-  csrf_token: string
+  /** Null for the public demo, which has no session. */
+  csrf_token: string | null
+  /** The shared, read-only demo user. */
+  demo: boolean
 }
 
 // A split-origin deploy needs the absolute backend URL, set at build time

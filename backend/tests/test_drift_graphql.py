@@ -203,7 +203,7 @@ def test_a_response_without_data_or_errors_is_violated():
 
 def test_an_introspection_schema_works_like_sdl():
     introspection = json.loads(
-        (Path(__file__).parent / "fixtures" / "countries-graphql-introspection.json").read_text()
+        (Path(__file__).parents[1] / "app" / "demo_specs" / "countries-graphql-introspection.json").read_text()
     )["data"]
     q = "{ countries { code name } }"
     assert check(q, {"data": {"countries": [{"code": "FR", "name": "France"}]}}, schema=introspection)[0] == "matched"

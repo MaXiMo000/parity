@@ -13,6 +13,14 @@ from graphql import (
     build_client_schema,
     build_schema,
     get_introspection_query,
+    get_named_type,
+    get_nullable_type,
+    is_enum_type,
+    is_input_object_type,
+    is_leaf_type,
+    is_list_type,
+    is_required_argument,
+    is_union_type,
 )
 
 from app.proxy.ssrf_guard import send_pinned
@@ -75,6 +83,35 @@ def build_graphql_schema(schema_input: dict[str, Any] | str) -> GraphQLSchema:
         # build_client_schema raises TypeError or KeyError on a malformed
         # payload; they share no base class but Exception.
         raise GraphQLValidationError(f"not a valid GraphQL schema: {exc}") from exc
+
+
+def _placeholder(type_: Any) -> str:
+    named = get_named_type(type_)
+    if is_list_type(get_nullable_type(type_)):
+        return "[]"
+    if is_enum_type(named):
+        return next(iter(named.values))
+    if is_input_object_type(named):
+        return "{}"
+    return {"Int": "0", "Float": "0", "Boolean": "false"}.get(named.name, '""')
+
+
+def example_query(schema: GraphQLSchema, root_type_name: str, field_name: str) -> str:
+    """A starter document for one root field: its required arguments with
+    placeholder values, selecting every argument-free leaf field of the
+    type it returns (`__typename` for a union or a type with none)."""
+    root = schema.query_type if root_type_name == "Query" else schema.mutation_type
+    field = root.fields[field_name]
+    args = ", ".join(f"{name}: {_placeholder(arg.type)}" for name, arg in field.args.items() if is_required_argument(arg))
+    call = f"{field_name}({args})" if args else field_name
+    returned = get_named_type(field.type)
+    if not is_leaf_type(returned):
+        leaves = [] if is_union_type(returned) else [
+            name for name, sub in returned.fields.items()
+            if is_leaf_type(get_named_type(sub.type)) and not any(map(is_required_argument, sub.args.values()))
+        ]
+        call = f"{call} {{ {' '.join(leaves or ['__typename'])} }}"
+    return f"{'mutation ' if root_type_name == 'Mutation' else ''}{{ {call} }}"
 
 
 def parse_graphql(schema_input: dict[str, Any] | str) -> list[dict[str, Any]]:

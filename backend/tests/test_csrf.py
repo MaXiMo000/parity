@@ -14,7 +14,7 @@ from app.models import User
 from app.main import app
 from tests.conftest import login_as
 
-FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "petstore-openapi.json").read_text())
+FIXTURE = json.loads((Path(__file__).parents[1] / "app" / "demo_specs" / "petstore-openapi.json").read_text())
 
 
 def _new_user(username: str) -> str:

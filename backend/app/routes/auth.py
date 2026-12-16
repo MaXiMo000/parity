@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.auth.dependencies import get_current_user, require_csrf
 from app.auth.github import GitHubOAuthError, build_authorize_url, exchange_code_for_token, fetch_github_user, new_state
 from app.db import get_session
+from app.demo import is_demo_user
 from app.models import User
 from app.ratelimit import limiter
 
@@ -24,6 +25,8 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 # Keyed by client address: no session exists yet at this point.
 @limiter.limit("10/minute")
 def github_login(request: Request):
+    if not os.environ.get("GITHUB_CLIENT_ID"):  # optional in demo mode
+        raise HTTPException(status_code=404, detail="GitHub sign-in is not configured")
     state = new_state()
     # A short list, so sign-in started in two tabs works in both; capped so
     # abandoned attempts can't grow the session cookie.
@@ -72,7 +75,10 @@ def github_callback(request: Request, code: str, state: str, session: Session = 
 
 @router.get("/me")
 def auth_me(request: Request, current_user: User = Depends(get_current_user)) -> dict:
-    return {"id": current_user.id, "username": current_user.username, "csrf_token": request.session.get("csrf_token")}
+    return {
+        "id": current_user.id, "username": current_user.username,
+        "csrf_token": request.session.get("csrf_token"), "demo": is_demo_user(current_user),
+    }
 
 
 @router.post("/logout", dependencies=[Depends(require_csrf)])

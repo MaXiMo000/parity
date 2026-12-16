@@ -49,5 +49,6 @@ the top bar.
 export FERNET_KEY="$(python3 -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')"
 ```
 
-It is required at boot; there is no default. Rotating it makes every credential stored under the old key
+It is required at boot (except in demo mode without GitHub sign-in); there
+is no default. Rotating it makes every credential stored under the old key
 unreadable, so generate it once and keep it.

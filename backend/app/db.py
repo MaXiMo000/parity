@@ -4,14 +4,22 @@ FastAPI runs in its threadpool."""
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Iterator
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
-DATABASE_URL = os.environ.get(
+
+def sqlalchemy_url(url: str) -> str:
+    """Hosts such as Render hand out postgres:// or postgresql:// URLs,
+    which SQLAlchemy maps to psycopg2; this app ships psycopg 3."""
+    return re.sub(r"^postgres(ql)?://", "postgresql+psycopg://", url)
+
+
+DATABASE_URL = sqlalchemy_url(os.environ.get(
     "DATABASE_URL", "postgresql+psycopg://parity:parity@127.0.0.1:5441/parity"
-)
+))
 
 engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)

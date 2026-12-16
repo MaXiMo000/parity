@@ -28,9 +28,7 @@ export function guessUrl(workspace: Workspace, node: Node): string {
 }
 
 export function guessBody(node: Node): string {
-  if (node.kind !== 'graphql_field') return ''
-  const query = node.type_name === 'Mutation' ? `mutation { ${node.field_name} }` : `{ ${node.field_name} }`
-  return JSON.stringify({ query }, null, 2)
+  return node.example_query ? JSON.stringify({ query: node.example_query }, null, 2) : ''
 }
 
 export function RequestBuilder({ workspace, node, onSent }: {

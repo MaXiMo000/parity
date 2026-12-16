@@ -13,7 +13,7 @@ from app.schema.openapi import (
     parse_openapi,
 )
 
-FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "petstore-openapi.json").read_text())
+FIXTURE = json.loads((Path(__file__).parents[1] / "app" / "demo_specs" / "petstore-openapi.json").read_text())
 
 
 def test_parse_real_petstore_spec_produces_real_nodes():

@@ -13,7 +13,7 @@ from app.models import User
 from tests.conftest import login_as
 
 client = TestClient(app)
-FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "petstore-openapi.json").read_text())
+FIXTURE = json.loads((Path(__file__).parents[1] / "app" / "demo_specs" / "petstore-openapi.json").read_text())
 
 
 @pytest.fixture(autouse=True)
@@ -130,7 +130,7 @@ type Pet {
 """
 
 GRAPHQL_FIXTURE = json.loads(
-    (Path(__file__).parent / "fixtures" / "countries-graphql-introspection.json").read_text()
+    (Path(__file__).parents[1] / "app" / "demo_specs" / "countries-graphql-introspection.json").read_text()
 )
 
 

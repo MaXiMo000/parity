@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from app.auth.dependencies import get_current_user, get_owned_workspace, require_csrf
 from app.crypto import CredentialDecryptionError, decrypt_credential
 from app.db import get_session
+from app.demo import DEMO_POOL_LIMIT, demo_send_refusal, is_demo_user, outside_demo_pool
 from app.drift.graphql import check_graphql_drift
 from app.drift.rest import check_rest_drift
 from app.matching import match_graphql_node, match_rest_node, same_declared_host
@@ -41,8 +42,12 @@ def _safe_json(text: str | None) -> Any:
 # Limited because each call sends outbound traffic to a third party.
 # Starlette's Request is imported as FastAPIRequest; `Request` is the model.
 @limiter.limit("20/minute")
+@limiter.limit(DEMO_POOL_LIMIT, key_func=lambda: "demo-pool", exempt_when=outside_demo_pool)
 def send_request(request: FastAPIRequest, workspace_id: str, payload: SendRequestRequest, session: Session = Depends(get_session), current_user: User = Depends(get_current_user)) -> dict:
     workspace = get_owned_workspace(workspace_id, current_user, session)
+    demo = is_demo_user(current_user)
+    if demo and (refusal := demo_send_refusal(workspace, payload.method, payload.url)):
+        raise HTTPException(status_code=403, detail=refusal)
 
     method = payload.method
     url = payload.url
@@ -84,50 +89,51 @@ def send_request(request: FastAPIRequest, workspace_id: str, payload: SendReques
             if graphql_matched:
                 node = session.get(Node, graphql_matched["id"])
 
-    persisted_headers = redact_headers(headers)
-    if workspace.credential_header_name:
-        # redact_headers knows a fixed set of names; the workspace's own
-        # credential header (e.g. Petstore's "api_key") must be redacted too.
-        for _key in list(persisted_headers):
-            if _key.lower() == workspace.credential_header_name.lower():
-                persisted_headers[_key] = "[REDACTED]"
-
-    request_row = Request(
-        workspace_id=workspace.id, node_id=node.id if node else None,
-        method=method.upper(), url=url, headers=persisted_headers, body=req_body,
-    )
-    session.add(request_row)
-    session.flush()
-
-    response_row = Response(
-        request_id=request_row.id, status_code=resp.status_code,
-        headers=redact_headers(dict(resp.headers)), body=resp.text, latency_ms=latency_ms,
-    )
-    session.add(response_row)
-    session.flush()
-
-    if node is not None:
-        node.call_count += 1
-        if node.kind == "rest_operation":
-            status, detail = check_rest_drift(
-                workspace.raw_schema, node.path_template, node.method, resp.status_code, resp.headers.get("content-type"), resp.text,
-            )
-        elif 200 <= resp.status_code < 300:
-            status, detail = check_graphql_drift(workspace.raw_schema, req_body, resp.text)
-        else:
-            # A GraphQL schema declares no HTTP statuses to check against.
-            status, detail = "unverified_no_schema", f"HTTP {resp.status_code} from a GraphQL endpoint; GraphQL schemas declare no HTTP statuses"
-    else:
+    if node is None:
         status, detail = "unverified_no_match", None
+    elif node.kind == "rest_operation":
+        status, detail = check_rest_drift(
+            workspace.raw_schema, node.path_template, node.method, resp.status_code, resp.headers.get("content-type"), resp.text,
+        )
+    elif 200 <= resp.status_code < 300:
+        status, detail = check_graphql_drift(workspace.raw_schema, req_body, resp.text)
+    else:
+        # A GraphQL schema declares no HTTP statuses to check against.
+        status, detail = "unverified_no_schema", f"HTTP {resp.status_code} from a GraphQL endpoint; GraphQL schemas declare no HTTP statuses"
 
-    drift_row = DriftFinding(response_id=response_row.id, node_id=node.id if node else None, status=status, detail=detail)
-    session.add(drift_row)
-    session.commit()
+    request_id = response_id = finding_id = None
+    if not demo:  # demo requests are checked but never stored
+        persisted_headers = redact_headers(headers)
+        if workspace.credential_header_name:
+            # redact_headers knows a fixed set of names; the workspace's own
+            # credential header (e.g. Petstore's "api_key") must be redacted too.
+            for _key in list(persisted_headers):
+                if _key.lower() == workspace.credential_header_name.lower():
+                    persisted_headers[_key] = "[REDACTED]"
+
+        request_row = Request(
+            workspace_id=workspace.id, node_id=node.id if node else None,
+            method=method.upper(), url=url, headers=persisted_headers, body=req_body,
+        )
+        session.add(request_row)
+        session.flush()
+        response_row = Response(
+            request_id=request_row.id, status_code=resp.status_code,
+            headers=redact_headers(dict(resp.headers)), body=resp.text, latency_ms=latency_ms,
+        )
+        session.add(response_row)
+        session.flush()
+        drift_row = DriftFinding(response_id=response_row.id, node_id=node.id if node else None, status=status, detail=detail)
+        session.add(drift_row)
+        if node is not None:
+            node.call_count += 1
+        session.commit()
+        request_id, response_id, finding_id = request_row.id, response_row.id, drift_row.id
 
     return {
-        "request": {"id": request_row.id, "node_id": request_row.node_id, "method": request_row.method, "url": request_row.url},
-        "response": {"id": response_row.id, "status_code": response_row.status_code, "body": _safe_json(resp.text), "latency_ms": latency_ms},
-        "drift_finding": {"id": drift_row.id, "status": drift_row.status, "detail": drift_row.detail},
+        "request": {"id": request_id, "node_id": node.id if node else None, "method": method.upper(), "url": url},
+        "response": {"id": response_id, "status_code": resp.status_code, "body": _safe_json(resp.text), "latency_ms": latency_ms},
+        "drift_finding": {"id": finding_id, "status": status, "detail": detail},
     }
 
 

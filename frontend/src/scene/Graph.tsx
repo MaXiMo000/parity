@@ -26,7 +26,7 @@ export function Graph({ nodes, edges, virtualNodes, statuses, onSelect }: {
       <ambientLight intensity={0.5} />
       <directionalLight position={[6, 8, 6]} intensity={1.1} />
 
-      <Bounds key={`${nodes.length}-${edges.length}-${virtualNodes.length}`} fit clip margin={1.5}>
+      <Bounds key={`${nodes.length}-${edges.length}-${virtualNodes.length}`} fit clip observe margin={1.5}>
         {edges.map((e) => {
           const a = laidOut.get(e.from_node) ?? laidOutVirtual.get(e.from_node)
           const b = laidOut.get(e.to_node) ?? laidOutVirtual.get(e.to_node)
