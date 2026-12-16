@@ -80,8 +80,9 @@ guard in `backend/app/proxy/ssrf_guard.py`:
   the demo also across all visitors together. Mutating routes require a
   CSRF token.
 - **The demo is narrower still.** Anonymous visitors can only send GET
-  (REST) or POST (GraphQL) to the demo APIs' own origins, cannot create
-  workspaces or store credentials, and nothing they send is stored.
+  (REST) or POST (GraphQL) to the demo APIs' own origins (redirects are
+  not followed), cannot create workspaces or store credentials, and
+  nothing they send is stored.
 
 ## Run it locally
 
@@ -126,7 +127,7 @@ cd backend && .venv/bin/python -m pytest -q   # needs DATABASE_URL pointing at a
 cd frontend && npm test
 ```
 
-The backend suite (223 tests) covers the contract checks case by case, the
+The backend suite (236 tests) covers the contract checks case by case, the
 SSRF guard against hostile targets, CSRF, rate limits (per visitor and
 demo-wide), demo restrictions and boot checks. CI runs both suites and the
 frontend build on every pull request and every push to `main`.
@@ -140,8 +141,8 @@ deploy, set the two URLs Render assigned; see [docs/deploy.md](docs/deploy.md).
 ## Limits
 
 - No schema, no check: contracts are not inferred from traffic.
-- GraphQL checks cover the first operation's first root field (the node the
-  request matched); subscriptions are not supported.
+- GraphQL checks cover the executed operation's first root field (the node
+  the request matched); subscriptions are not supported.
 - Only JSON bodies are validated; other declared media types are reported
   as unverified. External `$ref`s (other files or URLs) are not followed.
 - OpenAPI 3.0 keywords other than `nullable` are validated as JSON Schema

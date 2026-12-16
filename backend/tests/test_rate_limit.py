@@ -50,3 +50,8 @@ def test_create_workspace_is_rejected_after_its_real_limit():
     statuses = [r.status_code for r in responses]
     assert statuses[:10] == [201] * 10
     assert statuses[10] == 429
+
+
+def test_curl_parse_is_rate_limited():
+    statuses = [client.post("/api/curl-parse", json={"curl": "curl https://x.example"}).status_code for _ in range(31)]
+    assert statuses == [200] * 30 + [429]

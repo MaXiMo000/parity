@@ -14,17 +14,12 @@ class CurlParseError(Exception):
     pass
 
 
-def _set_header(headers: dict[str, str], key: str, value: str) -> None:
-    """Sets headers[key] = value, but reuses an existing key that matches
-    case-insensitively -- HTTP header names are case-insensitive, so
-    a dict keyed by exact string would otherwise let e.g. a `-H
-    'authorization: ...'` and a `-u user:pass`-derived `Authorization`
-    header collide as two separate keys instead of one."""
-    for existing in headers:
-        if existing.lower() == key.lower():
-            headers[existing] = value
-            return
-    headers[key] = value
+def _set_header(headers: dict[str, str], names: dict[str, str], key: str, value: str) -> None:
+    """Sets a header, reusing an existing key that matches
+    case-insensitively (HTTP header names are case-insensitive), so
+    `-H 'authorization: ...'` twice is one header. `names` maps each
+    lower-cased name to the key stored in `headers`."""
+    headers[names.setdefault(key.lower(), key)] = value
 
 
 def parse_curl(curl_command: str) -> dict[str, Any]:
@@ -42,6 +37,7 @@ def parse_curl(curl_command: str) -> dict[str, Any]:
     method: str | None = None
     url: str | None = None
     headers: dict[str, str] = {}
+    names: dict[str, str] = {}
     data_parts: list[str] = []
     cookie_parts: list[str] = []
     user: str | None = None
@@ -57,7 +53,7 @@ def parse_curl(curl_command: str) -> dict[str, Any]:
             i += 1
             if i < len(tokens):
                 key, _, value = tokens[i].partition(":")
-                _set_header(headers, key.strip(), value.strip())
+                _set_header(headers, names, key.strip(), value.strip())
         elif tok in ("-d", "--data", "--data-raw", "--data-binary"):
             i += 1
             if i < len(tokens):
@@ -86,9 +82,9 @@ def parse_curl(curl_command: str) -> dict[str, Any]:
         method = method or "GET"
     method = (method or ("POST" if body else "GET")).upper()
 
-    if cookie_parts and not any(h.lower() == "cookie" for h in headers):
+    if cookie_parts and "cookie" not in names:
         headers["Cookie"] = "; ".join(cookie_parts)
-    if user and not any(h.lower() == "authorization" for h in headers):
+    if user and "authorization" not in names:
         headers["Authorization"] = "Basic " + base64.b64encode(user.encode()).decode()
 
     return {"method": method, "url": url, "headers": headers, "body": body}

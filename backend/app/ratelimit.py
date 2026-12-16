@@ -13,7 +13,8 @@ from starlette.requests import Request
 
 def rate_limit_key(request: Request) -> str:
     user_id = request.session.get("user_id") if hasattr(request, "session") else None
-    return f"user:{user_id}" if user_id else get_remote_address(request)
+    # Prefixed so a client-supplied X-Forwarded-For can't name a user's bucket.
+    return f"user:{user_id}" if user_id else f"ip:{get_remote_address(request)}"
 
 
 limiter = Limiter(key_func=rate_limit_key)

@@ -1,9 +1,7 @@
 """Rejects any request whose declared Content-Length exceeds MAX_BODY_BYTES
-before its body is read.
-
-It checks the declared Content-Length only: a chunked body with no
-Content-Length is not capped here. Browsers always send Content-Length for
-the JSON bodies this API accepts."""
+before its body is read, and any streamed (chunked) body without a
+Content-Length, which could not be measured first. Browsers always send
+Content-Length for the JSON bodies this API accepts."""
 
 from __future__ import annotations
 
@@ -21,7 +19,12 @@ class MaxBodySizeMiddleware:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http":
-            content_length = Headers(scope=scope).get("content-length")
+            headers = Headers(scope=scope)
+            content_length = headers.get("content-length")
+            if content_length is None and "transfer-encoding" in headers:
+                response = JSONResponse({"detail": "a request body needs a Content-Length"}, status_code=411)
+                await response(scope, receive, send)
+                return
             if content_length is not None:
                 try:
                     length = int(content_length)

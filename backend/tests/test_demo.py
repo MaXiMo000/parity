@@ -190,3 +190,30 @@ def test_all_demo_visitors_share_one_ceiling(_live_limiter):
     # 64 requests, at most 16 per address: only the shared 60/minute ceiling applies.
     assert statuses.count(201) == 60
     assert statuses[60:] == [429] * 4
+
+
+@respx.mock
+def test_a_demo_send_does_not_follow_a_redirect_off_the_declared_origin():
+    client = TestClient(app)
+    petstore = _workspaces(client)["Swagger Petstore"]
+    respx.get("https://93.184.216.34/api/v3/pet/1").mock(
+        return_value=httpx.Response(302, headers={"location": "https://elsewhere.example/steal"})
+    )
+    elsewhere = respx.get("https://93.184.216.34/steal").mock(return_value=httpx.Response(200, text="secret"))
+    r = _send(client, petstore, "GET", f"{PETSTORE}/pet/1")
+    assert r.status_code == 201
+    assert r.json()["response"]["status_code"] == 302
+    assert not elsewhere.called
+
+
+@respx.mock
+def test_requests_turned_away_per_address_do_not_use_up_the_shared_ceiling(_live_limiter):
+    noisy = TestClient(app, client=("198.51.100.9", 1000))
+    petstore = _workspaces(noisy)["Swagger Petstore"]
+    respx.get("https://93.184.216.34/api/v3/pet/1").mock(return_value=httpx.Response(200, json=VALID_PET))
+    noisy_statuses = [_send(noisy, petstore, "GET", f"{PETSTORE}/pet/1").status_code for _ in range(30)]
+    assert noisy_statuses.count(201) == 20
+    # 20 of the 60 shared slots are used; the 10 rejected requests took none.
+    others = [TestClient(app, client=(f"198.51.100.{i}", 1000)) for i in (1, 2)]
+    statuses = [_send(c, petstore, "GET", f"{PETSTORE}/pet/1").status_code for c in others for _ in range(20)]
+    assert statuses == [201] * 40

@@ -119,6 +119,7 @@ def send_pinned(
     *,
     timeout: float = 15.0,
     extra_sensitive_headers: frozenset[str] = frozenset(),
+    follow_redirect: bool = True,
     **kwargs: Any,
 ) -> httpx.Response:
     """Builds a pinned request (_build_pinned_request) and sends it,
@@ -132,7 +133,8 @@ def send_pinned(
     the request body) before re-sending; a same-host redirect keeps every
     header. Callers may pass extra_sensitive_headers to strip additional,
     per-call header names (e.g. a workspace's custom credential header)
-    beyond the fixed SENSITIVE_HEADERS set."""
+    beyond the fixed SENSITIVE_HEADERS set. With follow_redirect=False a
+    redirect is returned as is."""
     try:
         req = _build_pinned_request(method, url, **kwargs)
         if req is None:
@@ -152,7 +154,7 @@ def send_pinned(
         # uncaught 500.
         raise error_cls(f"could not reach {url}: {exc}") from exc
 
-    if resp.is_redirect:
+    if follow_redirect and resp.is_redirect:
         location = resp.headers.get("location")
         redirect_kwargs = dict(kwargs)
         if location:

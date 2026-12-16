@@ -41,8 +41,10 @@ def _safe_json(text: str | None) -> Any:
 @router.post("/{workspace_id}/requests", status_code=201, dependencies=[Depends(require_csrf)])
 # Limited because each call sends outbound traffic to a third party.
 # Starlette's Request is imported as FastAPIRequest; `Request` is the model.
-@limiter.limit("20/minute")
+# Limits are checked in registration order (the innermost decorator first):
+# a request the per-client limit rejects must not count against the pool.
 @limiter.limit(DEMO_POOL_LIMIT, key_func=lambda: "demo-pool", exempt_when=outside_demo_pool)
+@limiter.limit("20/minute")
 def send_request(request: FastAPIRequest, workspace_id: str, payload: SendRequestRequest, session: Session = Depends(get_session), current_user: User = Depends(get_current_user)) -> dict:
     workspace = get_owned_workspace(workspace_id, current_user, session)
     demo = is_demo_user(current_user)
@@ -64,7 +66,10 @@ def send_request(request: FastAPIRequest, workspace_id: str, payload: SendReques
                 raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     try:
-        resp, latency_ms = fire_request(method, url, headers, req_body, extra_sensitive_headers=extra_sensitive_headers)
+        # A demo send never leaves the declared origin, not even by redirect.
+        resp, latency_ms = fire_request(
+            method, url, headers, req_body, extra_sensitive_headers=extra_sensitive_headers, follow_redirect=not demo,
+        )
     except ProxyError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 

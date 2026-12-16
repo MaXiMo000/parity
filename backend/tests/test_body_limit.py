@@ -36,11 +36,10 @@ def test_a_request_over_the_cap_is_rejected_with_413():
     assert r.status_code == 413
 
 
-def test_a_request_with_no_content_length_is_not_blocked_by_this_check():
-    # The documented limit: no Content-Length (chunked) is not checked.
+def test_a_chunked_body_without_content_length_is_rejected_with_411():
     client = StarletteTestClient(_make_test_app(max_bytes=10))
-    r = client.post("/echo", content=iter([b"x" * 100]))
-    assert r.status_code == 200
+    r = client.post("/echo", content=iter([b"x" * 5]))
+    assert r.status_code == 411
 
 
 def test_the_real_app_rejects_an_oversized_request_before_auth_even_runs():

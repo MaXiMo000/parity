@@ -49,7 +49,7 @@ class SendRequestRequest(BaseModel):
 
 
 class CurlParseRequest(BaseModel):
-    curl: str
+    curl: str = Field(max_length=65_536)
 
     @model_validator(mode="after")
     def _check(self) -> "CurlParseRequest":

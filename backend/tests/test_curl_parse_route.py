@@ -48,3 +48,8 @@ def test_curl_parse_requires_authentication():
     unauthenticated_client = TestClient(app)
     r = unauthenticated_client.post("/api/curl-parse", json={"curl": "curl 'https://example.com/'"})
     assert r.status_code == 401
+
+
+def test_an_oversized_curl_command_is_rejected():
+    r = client.post("/api/curl-parse", json={"curl": "curl https://x.example " + "-H a:b " * 20_000})
+    assert r.status_code == 422
