@@ -1,26 +1,30 @@
-"""Engine/session setup — sync SQLAlchemy (same reasoning as `loom`'s own
-app/db.py: routes are sync `def`s FastAPI runs in its own threadpool,
-nothing here is high-concurrency enough to need async SQLAlchemy)."""
+"""Engine and session setup. Sync SQLAlchemy: routes are plain `def`s that
+FastAPI runs in its threadpool."""
 
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Iterator
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
-DATABASE_URL = os.environ.get(
+
+def sqlalchemy_url(url: str) -> str:
+    """Hosts such as Render hand out postgres:// or postgresql:// URLs,
+    which SQLAlchemy maps to psycopg2; this app ships psycopg 3."""
+    return re.sub(r"^postgres(ql)?://", "postgresql+psycopg://", url)
+
+
+DATABASE_URL = sqlalchemy_url(os.environ.get(
     "DATABASE_URL", "postgresql+psycopg://parity:parity@127.0.0.1:5441/parity"
-)
+))
 
 engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
-# Fixed, not generated — every workspace belongs to this one real row
-# until Phase 3's real GitHub OAuth replaces it (SPEC.md's own Phase 1
-# section). A hardcoded UUID, not looked up by name, so it never depends
-# on insertion order.
+# A fixed UUID so the row never depends on insertion order.
 DEFAULT_USER_ID = "00000000-0000-0000-0000-000000000001"
 
 

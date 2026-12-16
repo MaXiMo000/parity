@@ -1,10 +1,7 @@
-"""Fernet-encrypted at-rest storage for target-API credentials
-(SPEC.md §7.4): defends against a database dump, not a full
-secrets-manager setup -- stated plainly, not implied as more than it is.
-Keyed by a server-held secret from the environment (FERNET_KEY),
-generated once, never rotated casually (SPEC.md §12: a rotation
-invalidates every already-stored credential -- there is no "re-encrypt
-everything" migration path here, by design, matching the stated scope)."""
+"""Fernet encryption at rest for stored target-API credentials. Protects
+against a database dump; it is not a secrets manager. Keyed by FERNET_KEY:
+rotating that key makes every stored credential unreadable (there is no
+re-encryption step)."""
 
 from __future__ import annotations
 

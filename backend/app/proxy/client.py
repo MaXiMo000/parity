@@ -1,6 +1,5 @@
-"""The real outbound request-execution proxy (SPEC.md §6 step 5, §7.3):
-fires a real HTTP request to a real target, through the same SSRF-pinned
-guard every other outbound fetch in this backend uses."""
+"""The outbound request proxy: sends a request to the target API through
+the same SSRF-pinned guard every other outbound fetch uses."""
 
 from __future__ import annotations
 
@@ -22,6 +21,7 @@ def fire_request(
     headers: dict[str, str] | None,
     body: str | None,
     extra_sensitive_headers: frozenset[str] = frozenset(),
+    follow_redirect: bool = True,
 ) -> tuple[httpx.Response, int]:
     """Returns (response, latency_ms). Raises ProxyError on an
     unsafe/unresolvable target or a network failure (via send_pinned's
@@ -32,6 +32,8 @@ def fire_request(
     if body is not None:
         kwargs["content"] = body.encode("utf-8")
     start = time.monotonic()
-    resp = send_pinned(method, url, ProxyError, extra_sensitive_headers=extra_sensitive_headers, **kwargs)
+    resp = send_pinned(
+        method, url, ProxyError, extra_sensitive_headers=extra_sensitive_headers, follow_redirect=follow_redirect, **kwargs,
+    )
     latency_ms = int((time.monotonic() - start) * 1000)
     return resp, latency_ms

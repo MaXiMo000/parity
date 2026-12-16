@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { createWorkspace, getCurrentUser, getWorkspace, logout, type CurrentUser, type SendResult, type Workspace, GITHUB_LOGIN_URL } from './api'
+import { createWorkspace, getCurrentUser, getWorkspace, listWorkspaces, logout, type CurrentUser, type SendResult, type Workspace, GITHUB_LOGIN_URL } from './api'
 import { CredentialPanel } from './components/CredentialPanel'
 import { DetailPanel } from './components/DetailPanel'
 import { HistoryPanel } from './components/HistoryPanel'
@@ -21,7 +21,15 @@ export function App() {
 
   useEffect(() => {
     getCurrentUser()
-      .then(setCurrentUser)
+      .then((user) => {
+        setCurrentUser(user)
+        // Open the first demo API straight away, so a visitor lands on a graph.
+        if (user?.demo) {
+          listWorkspaces()
+            .then((all) => { if (all[0]) handleLoad(all[0].id) })
+            .catch((e) => setError(String(e)))
+        }
+      })
       .catch((e) => { setError(String(e)); setCurrentUser(null) })
   }, [])
 
@@ -85,26 +93,39 @@ export function App() {
       <div className="scene-root">
         <div className="hud-top">
           <div className="brand">parity<span>.</span></div>
-          <span className="auth-user">{currentUser.username}</span>
-          <button type="button" className="auth-logout" onClick={handleLogout}>Log out</button>
+          {currentUser.demo ? (
+            <span className="demo-badge">Live demo · read-only</span>
+          ) : (
+            <>
+              <span className="auth-user">{currentUser.username}</span>
+              <button type="button" className="auth-logout" onClick={handleLogout}>Log out</button>
+            </>
+          )}
           <WorkspaceList onLoad={handleLoad} refreshKey={refreshKey} currentId={workspace?.id ?? null} busy={busy} />
-          {workspace && (
-            <button type="button" className="history-toggle" onClick={() => setShowHistory(true)}>
-              History
-            </button>
+          {workspace && !currentUser.demo && (
+            <>
+              <button type="button" className="history-toggle" onClick={() => setShowHistory(true)}>
+                History
+              </button>
+              <button type="button" className="history-toggle" onClick={() => setShowCredential(true)}>
+                Credential
+              </button>
+            </>
           )}
-          {workspace && (
-            <button type="button" className="history-toggle" onClick={() => setShowCredential(true)}>
-              Credential
-            </button>
-          )}
-          <WorkspaceForm onCreate={handleCreate} busy={busy} />
+          {!currentUser.demo && <WorkspaceForm onCreate={handleCreate} busy={busy} />}
         </div>
 
         {!workspace && !error && (
-          <p className="idle-hint">Paste a real OpenAPI or GraphQL URL above to build its 3D map.</p>
+          <p className="idle-hint">
+            {currentUser.demo ? 'Loading the demo…' : 'Paste an OpenAPI or GraphQL URL above to build its 3D map.'}
+          </p>
         )}
         {error && <p className="idle-hint idle-hint--error">{error}</p>}
+        {workspace && currentUser.demo && (
+          <p className="demo-hint">
+            Click a node, then Send: the live response is checked against that node's contract. Demo requests are not saved.
+          </p>
+        )}
 
         {workspace && (
           <Graph nodes={workspace.nodes} edges={workspace.edges} virtualNodes={workspace.virtual_nodes} statuses={statuses} onSelect={setSelectedId} />

@@ -1,9 +1,7 @@
 import { useEffect, useState } from 'react'
 import { listWorkspaces, type WorkspaceSummary } from '../api'
 
-/** The real "reopen a workspace you already built" affordance -- named
- * and deferred as a gap since Phase 1a, closed here. Lists this user's
- * persisted workspaces and loads whichever one is picked. Re-fetches
+/** Lists this user's saved workspaces and loads the one picked. Re-fetches
  * whenever `refreshKey` changes (App.tsx bumps it after a successful
  * create) so a brand-new workspace shows up without a page reload. */
 export function WorkspaceList({ onLoad, refreshKey, currentId, busy }: {

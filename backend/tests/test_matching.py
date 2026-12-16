@@ -1,3 +1,5 @@
+import json
+
 from app.matching import match_rest_node, same_declared_host
 
 NODES = [
@@ -123,3 +125,18 @@ def test_same_declared_host_never_blocks_a_pasted_schema_with_no_real_source_url
 
 def test_same_declared_host_rejects_a_request_url_with_no_discernible_host():
     assert same_declared_host("not-a-url", "https://petstore3.swagger.io/api/v3/openapi.json") is False
+
+
+def test_operation_name_selects_the_operation_the_server_runs():
+    body = json.dumps({"query": "query A { pets } query B { pet(id: 1) }", "operationName": "B"})
+    assert match_graphql_node(GRAPHQL_NODES, body)["field_name"] == "pet"
+
+
+def test_several_operations_without_an_operation_name_do_not_match():
+    body = json.dumps({"query": "query A { pets } query B { pet(id: 1) }"})
+    assert match_graphql_node(GRAPHQL_NODES, body) is None
+
+
+def test_an_unknown_operation_name_does_not_match():
+    body = json.dumps({"query": "query A { pets }", "operationName": "Z"})
+    assert match_graphql_node(GRAPHQL_NODES, body) is None

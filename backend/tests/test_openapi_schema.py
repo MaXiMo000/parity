@@ -13,7 +13,7 @@ from app.schema.openapi import (
     parse_openapi,
 )
 
-FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "petstore-openapi.json").read_text())
+FIXTURE = json.loads((Path(__file__).parents[1] / "app" / "demo_specs" / "petstore-openapi.json").read_text())
 
 
 def test_parse_real_petstore_spec_produces_real_nodes():
@@ -43,8 +43,7 @@ def test_response_schema_is_the_first_2xx_only():
     nodes = parse_openapi(FIXTURE)
     by_op = {n["operation_id"]: n for n in nodes}
     add_pet = by_op["addPet"]
-    # addPet's real responses are 200/400/422/default -- only 200's schema
-    # should be stored (this plan's own stated simplification).
+    # addPet declares 200/400/422/default; the stored schema is 200's.
     assert add_pet["declared_response_schema"] is not None
     assert "$ref" not in json.dumps(add_pet["declared_response_schema"])
 
@@ -157,3 +156,20 @@ def test_fetch_spec_rejects_a_redirect_to_an_unsafe_target(monkeypatch):
     )
     with pytest.raises(OpenAPIFetchError):
         fetch_spec("https://example.invalid/redirect-to-internal.json")
+
+
+def test_stored_schemas_rewrite_3_0_nullable_as_a_null_type():
+    spec = {
+        "openapi": "3.0.3", "info": {"title": "t", "version": "1"},
+        "paths": {"/things": {"post": {
+            "requestBody": {"content": {"application/json": {"schema": {
+                "type": "object", "properties": {"note": {"type": "string", "nullable": True}},
+            }}}},
+            "responses": {"201": {"description": "ok", "content": {"application/json": {"schema": {
+                "type": "object", "properties": {"tag": {"type": "string", "enum": ["a"], "nullable": True}},
+            }}}}},
+        }}},
+    }
+    node = parse_openapi(spec)[0]
+    assert node["declared_request_schema"]["properties"]["note"] == {"type": ["string", "null"]}
+    assert node["declared_response_schema"]["properties"]["tag"] == {"type": ["string", "null"], "enum": ["a", None]}

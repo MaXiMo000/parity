@@ -1,9 +1,6 @@
-"""MaxBodySizeMiddleware (2026-09-18 security-hardening plan): a real
-oversized request must be rejected by declared Content-Length alone,
-before the body is ever read -- verified two ways: a focused unit test
-against the middleware class directly with a small cap (fast, precise
-boundary), and an integration test against the real app confirming it
-runs before auth even gets a chance to reject the request."""
+"""MaxBodySizeMiddleware rejects an oversized request by declared
+Content-Length before reading the body: a unit test against the middleware
+with a small cap, and an integration test showing it runs before auth."""
 
 from starlette.applications import Starlette
 from starlette.responses import PlainTextResponse
@@ -39,15 +36,10 @@ def test_a_request_over_the_cap_is_rejected_with_413():
     assert r.status_code == 413
 
 
-def test_a_request_with_no_content_length_is_not_blocked_by_this_check():
-    # Stated honestly in body_limit.py's own docstring: this checks the
-    # declared header, not a running byte count -- a request with no
-    # Content-Length at all (e.g. chunked transfer-encoding) isn't caught
-    # by this specific middleware. Confirmed here so the limitation is a
-    # documented fact, not an assumption.
+def test_a_chunked_body_without_content_length_is_rejected_with_411():
     client = StarletteTestClient(_make_test_app(max_bytes=10))
-    r = client.post("/echo", content=iter([b"x" * 100]))
-    assert r.status_code == 200
+    r = client.post("/echo", content=iter([b"x" * 5]))
+    assert r.status_code == 411
 
 
 def test_the_real_app_rejects_an_oversized_request_before_auth_even_runs():

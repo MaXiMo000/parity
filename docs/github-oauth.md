@@ -1,7 +1,6 @@
-# Setting up real GitHub OAuth for parity
+# GitHub sign-in for local development
 
-Registering a GitHub OAuth App requires your own GitHub account — this is
-the one step in Phase 3a that can't be automated.
+Signing in needs a GitHub OAuth App registered under your own account.
 
 ## 1. Register the app
 
@@ -14,24 +13,23 @@ the one step in Phase 3a that can't be automated.
 6. Copy the **Client ID**.
 7. Click **Generate a new client secret**, copy it immediately (GitHub only shows it once).
 
-## 2. Set the real environment variables
+## 2. Set the environment variables
 
 Before starting the backend, export these (or add them to however you already set `DATABASE_URL`):
 
 ```bash
-export GITHUB_CLIENT_ID="<the real client id from step 1>"
-export GITHUB_CLIENT_SECRET="<the real client secret from step 1>"
+export GITHUB_CLIENT_ID="<client id from step 1>"
+export GITHUB_CLIENT_SECRET="<client secret from step 1>"
 export GITHUB_CALLBACK_URL="http://localhost:8123/api/auth/github/callback"
 export SESSION_SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
 export FRONTEND_ORIGIN="http://localhost:5173"
 ```
 
-`SESSION_SECRET_KEY` signs the session cookie — generate a real random
-one (the command above does this for you); never reuse the app's own
-`dev-only-insecure-secret-change-before-any-real-deploy` default outside
-local dev with no real OAuth app registered.
+`SESSION_SECRET_KEY` signs the session cookie; generate a random one (the
+command above does) and never use the built-in development default
+outside local dev.
 
-## 3. Run it and sign in for real
+## 3. Run it and sign in
 
 ```bash
 cd backend && docker compose up -d
@@ -42,17 +40,15 @@ cd frontend && npm run dev
 ```
 
 Open `http://localhost:5173`, click **Sign in with GitHub**, approve the
-real consent screen, and confirm you land back in the app with your real
-GitHub username showing in the top bar.
+consent screen, and you land back in the app with your GitHub username in
+the top bar.
 
-## Generating a FERNET_KEY (for encrypted credential storage, Phase 3b)
+## Generating a FERNET_KEY (encrypted credential storage)
 
 ```bash
 export FERNET_KEY="$(python3 -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')"
 ```
 
-Like `SESSION_SECRET_KEY`, this is required at boot in every environment
-(dev included) — there is no default. Unlike a session secret, rotating
-this key permanently locks you out of any credential already stored
-under the old one (SPEC.md §12) — generate it once and keep it, the same
-discipline as any real secrets-manager key.
+It is required at boot (except in demo mode without GitHub sign-in); there
+is no default. Rotating it makes every credential stored under the old key
+unreadable, so generate it once and keep it.

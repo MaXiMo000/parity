@@ -1,7 +1,6 @@
-"""Real GitHub OAuth routes (SPEC.md §7.6): the standard
-authorization-code flow, a signed-cookie session (Starlette's
-SessionMiddleware, registered in app/main.py), and a real upsert of the
-authenticated GitHub user."""
+"""GitHub sign-in routes: the authorization-code flow, a signed-cookie
+session (SessionMiddleware, registered in app/main.py), and an upsert of
+the signed-in GitHub user."""
 
 from __future__ import annotations
 
@@ -15,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.auth.dependencies import get_current_user, require_csrf
 from app.auth.github import GitHubOAuthError, build_authorize_url, exchange_code_for_token, fetch_github_user, new_state
 from app.db import get_session
+from app.demo import is_demo_user
 from app.models import User
 from app.ratelimit import limiter
 
@@ -22,18 +22,14 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
 @router.get("/github/login")
-# 10/minute per IP (no session exists yet at this point in the flow, so
-# rate_limit_key falls back to remote address) -- bounds brute-force-style
-# abuse of the OAuth redirect itself (2026-09-18 security-hardening plan).
+# Keyed by client address: no session exists yet at this point.
 @limiter.limit("10/minute")
 def github_login(request: Request):
+    if not os.environ.get("GITHUB_CLIENT_ID"):  # optional in demo mode
+        raise HTTPException(status_code=404, detail="GitHub sign-in is not configured")
     state = new_state()
-    # A list, not a single scalar -- opening "Sign in with GitHub" in two
-    # tabs before completing either used to make the FIRST tab's callback
-    # fail, since the second /login call overwrote the only stored state
-    # in the shared session cookie (Phase 3a's final review, finding I5,
-    # reproduced live). Capped so a user who abandons many login attempts
-    # doesn't grow the session cookie unboundedly.
+    # A short list, so sign-in started in two tabs works in both; capped so
+    # abandoned attempts can't grow the session cookie.
     states = request.session.setdefault("oauth_states", [])
     states.append(state)
     del states[:-5]
@@ -71,9 +67,7 @@ def github_callback(request: Request, code: str, state: str, session: Session = 
     session.commit()
 
     request.session["user_id"] = user.id
-    # A fresh CSRF token per real login (2026-09-18 security-hardening
-    # plan) -- request.session.clear() on logout already wipes it, so a
-    # logged-out session has none to leak or reuse.
+    # A fresh CSRF token per sign-in; logout clears the session and the token.
     request.session["csrf_token"] = secrets.token_urlsafe(32)
     frontend_origin = os.environ.get("FRONTEND_ORIGIN", "http://localhost:5173")
     return RedirectResponse(frontend_origin)
@@ -81,7 +75,10 @@ def github_callback(request: Request, code: str, state: str, session: Session = 
 
 @router.get("/me")
 def auth_me(request: Request, current_user: User = Depends(get_current_user)) -> dict:
-    return {"id": current_user.id, "username": current_user.username, "csrf_token": request.session.get("csrf_token")}
+    return {
+        "id": current_user.id, "username": current_user.username,
+        "csrf_token": request.session.get("csrf_token"), "demo": is_demo_user(current_user),
+    }
 
 
 @router.post("/logout", dependencies=[Depends(require_csrf)])

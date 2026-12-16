@@ -1,8 +1,7 @@
-"""Real request execution (SPEC.md §6 steps 4-8, §7.6): fires a real
-request through the SSRF-guarded proxy, matches it to a known REST or
-GraphQL Node, validates the real response against that node's declared
-schema, and persists Request/Response/DriftFinding with headers redacted
-before storage. Replaces Phase 0/1's honest 501 entirely."""
+"""Request execution: fires a request through the SSRF-guarded proxy,
+matches it to a REST or GraphQL node, checks the response against that
+node's declared contract, and stores Request/Response/DriftFinding with
+sensitive headers redacted."""
 
 from __future__ import annotations
 
@@ -17,6 +16,7 @@ from sqlalchemy.orm import Session
 from app.auth.dependencies import get_current_user, get_owned_workspace, require_csrf
 from app.crypto import CredentialDecryptionError, decrypt_credential
 from app.db import get_session
+from app.demo import DEMO_POOL_LIMIT, demo_send_refusal, is_demo_user, outside_demo_pool
 from app.drift.graphql import check_graphql_drift
 from app.drift.rest import check_rest_drift
 from app.matching import match_graphql_node, match_rest_node, same_declared_host
@@ -39,15 +39,17 @@ def _safe_json(text: str | None) -> Any:
 
 
 @router.post("/{workspace_id}/requests", status_code=201, dependencies=[Depends(require_csrf)])
-# 20/minute: this route fires a real outbound HTTP request through the
-# SSRF-guarded proxy on the caller's behalf -- the exact abuse shape
-# named in the 2026-09-18 security-hardening plan (a logged-in session
-# using parity's own backend as a request-amplifier against a third
-# party). aliased as FastAPIRequest since `Request` above is the ORM
-# model, not Starlette's.
+# Limited because each call sends outbound traffic to a third party.
+# Starlette's Request is imported as FastAPIRequest; `Request` is the model.
+# Limits are checked in registration order (the innermost decorator first):
+# a request the per-client limit rejects must not count against the pool.
+@limiter.limit(DEMO_POOL_LIMIT, key_func=lambda: "demo-pool", exempt_when=outside_demo_pool)
 @limiter.limit("20/minute")
 def send_request(request: FastAPIRequest, workspace_id: str, payload: SendRequestRequest, session: Session = Depends(get_session), current_user: User = Depends(get_current_user)) -> dict:
     workspace = get_owned_workspace(workspace_id, current_user, session)
+    demo = is_demo_user(current_user)
+    if demo and (refusal := demo_send_refusal(workspace, payload.method, payload.url)):
+        raise HTTPException(status_code=403, detail=refusal)
 
     method = payload.method
     url = payload.url
@@ -64,16 +66,16 @@ def send_request(request: FastAPIRequest, workspace_id: str, payload: SendReques
                 raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     try:
-        resp, latency_ms = fire_request(method, url, headers, req_body, extra_sensitive_headers=extra_sensitive_headers)
+        # A demo send never leaves the declared origin, not even by redirect.
+        resp, latency_ms = fire_request(
+            method, url, headers, req_body, extra_sensitive_headers=extra_sensitive_headers, follow_redirect=not demo,
+        )
     except ProxyError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     node: Node | None = None
-    # A request whose real destination isn't the workspace's own declared
-    # API host is never matched to a node, regardless of how well its
-    # path/body shape happens to line up (see same_declared_host's own
-    # docstring -- this closes the host-blind matching gap named in every
-    # HANDOFF section since Phase 2b).
+    # A request sent anywhere but the workspace's declared host never
+    # matches a node, however well its path or body lines up.
     if same_declared_host(url, workspace.schema_source):
         if workspace.schema_kind == "openapi":
             node_dicts = [
@@ -92,54 +94,51 @@ def send_request(request: FastAPIRequest, workspace_id: str, payload: SendReques
             if graphql_matched:
                 node = session.get(Node, graphql_matched["id"])
 
-    persisted_headers = redact_headers(headers)
-    if workspace.credential_header_name:
-        # redact_headers only knows a fixed set of well-known header
-        # names -- a user-chosen credential header (e.g. the project's
-        # own Petstore fixture uses "api_key", not "Authorization") isn't
-        # in that set, so it must be explicitly redacted here too, or the
-        # real decrypted secret would be written to the database
-        # verbatim (a real gap found and closed during this plan's own
-        # self-review, not left for a task review to catch).
-        for _key in list(persisted_headers):
-            if _key.lower() == workspace.credential_header_name.lower():
-                persisted_headers[_key] = "[REDACTED]"
-
-    request_row = Request(
-        workspace_id=workspace.id, node_id=node.id if node else None,
-        method=method.upper(), url=url, headers=persisted_headers, body=req_body,
-    )
-    session.add(request_row)
-    session.flush()
-
-    response_row = Response(
-        request_id=request_row.id, status_code=resp.status_code,
-        headers=redact_headers(dict(resp.headers)), body=resp.text, latency_ms=latency_ms,
-    )
-    session.add(response_row)
-    session.flush()
-
-    if node is not None:
-        node.call_count += 1
-        if resp.status_code == 204:
-            status, detail = "unverified_no_schema", "204 No Content has no body to validate against a declared schema"
-        elif not (200 <= resp.status_code < 300):
-            status, detail = "unverified_no_schema", f"non-2xx response ({resp.status_code}); only 2xx response schemas are declared (SPEC.md §7.2)"
-        elif node.kind == "graphql_field":
-            status, detail = check_graphql_drift(node.declared_response_schema, resp.text)
-        else:
-            status, detail = check_rest_drift(node.declared_response_schema, resp.text)
-    else:
+    if node is None:
         status, detail = "unverified_no_match", None
+    elif node.kind == "rest_operation":
+        status, detail = check_rest_drift(
+            workspace.raw_schema, node.path_template, node.method, resp.status_code, resp.headers.get("content-type"), resp.text,
+        )
+    elif 200 <= resp.status_code < 300:
+        status, detail = check_graphql_drift(workspace.raw_schema, req_body, resp.text)
+    else:
+        # A GraphQL schema declares no HTTP statuses to check against.
+        status, detail = "unverified_no_schema", f"HTTP {resp.status_code} from a GraphQL endpoint; GraphQL schemas declare no HTTP statuses"
 
-    drift_row = DriftFinding(response_id=response_row.id, node_id=node.id if node else None, status=status, detail=detail)
-    session.add(drift_row)
-    session.commit()
+    request_id = response_id = finding_id = None
+    if not demo:  # demo requests are checked but never stored
+        persisted_headers = redact_headers(headers)
+        if workspace.credential_header_name:
+            # redact_headers knows a fixed set of names; the workspace's own
+            # credential header (e.g. Petstore's "api_key") must be redacted too.
+            for _key in list(persisted_headers):
+                if _key.lower() == workspace.credential_header_name.lower():
+                    persisted_headers[_key] = "[REDACTED]"
+
+        request_row = Request(
+            workspace_id=workspace.id, node_id=node.id if node else None,
+            method=method.upper(), url=url, headers=persisted_headers, body=req_body,
+        )
+        session.add(request_row)
+        session.flush()
+        response_row = Response(
+            request_id=request_row.id, status_code=resp.status_code,
+            headers=redact_headers(dict(resp.headers)), body=resp.text, latency_ms=latency_ms,
+        )
+        session.add(response_row)
+        session.flush()
+        drift_row = DriftFinding(response_id=response_row.id, node_id=node.id if node else None, status=status, detail=detail)
+        session.add(drift_row)
+        if node is not None:
+            node.call_count += 1
+        session.commit()
+        request_id, response_id, finding_id = request_row.id, response_row.id, drift_row.id
 
     return {
-        "request": {"id": request_row.id, "node_id": request_row.node_id, "method": request_row.method, "url": request_row.url},
-        "response": {"id": response_row.id, "status_code": response_row.status_code, "body": _safe_json(resp.text), "latency_ms": latency_ms},
-        "drift_finding": {"id": drift_row.id, "status": drift_row.status, "detail": drift_row.detail},
+        "request": {"id": request_id, "node_id": node.id if node else None, "method": method.upper(), "url": url},
+        "response": {"id": response_id, "status_code": resp.status_code, "body": _safe_json(resp.text), "latency_ms": latency_ms},
+        "drift_finding": {"id": finding_id, "status": status, "detail": detail},
     }
 
 

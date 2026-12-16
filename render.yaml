@@ -1,19 +1,9 @@
-# Render Blueprint (Phase 3c, SPEC.md §12): one managed Postgres, one
-# Python web service for the FastAPI backend, one static site for the
-# Vite frontend build -- the exact three pieces SPEC.md §12 names, no
-# more. Deploy with "New +" -> "Blueprint" in the Render dashboard,
-# pointed at this repo; Render reads this file and creates all three.
-#
-# Topology decision this file makes concrete (left open by Phase 3a's
-# HANDOFF): frontend and backend are two separate Render-assigned
-# subdomains (parity-frontend.onrender.com / parity-backend.onrender.com,
-# or your own custom domains once attached) -- a real split-origin
-# deploy, not same-origin. That's why FRONTEND_ORIGIN, VITE_API_BASE_URL,
-# and PARITY_ENV=production (SameSite=None + Secure cookies, CORS locked
-# to one real origin) all appear below: same-origin would need none of
-# them. See DEPLOY.md for the full narrative and the one-time manual
-# steps this file can't do for you (registering the GitHub OAuth app,
-# generating secrets).
+# Render Blueprint for the public, read-only demo (PARITY_DEMO=1): one
+# managed Postgres, the FastAPI backend and the Vite frontend as a static
+# site, on free plans. Deploy with "New +" -> "Blueprint" in the Render
+# dashboard, then set the two URLs Render assigns (docs/deploy.md).
+# Frontend and backend get separate onrender.com subdomains; the demo needs
+# no cookies, so this split-origin setup works in every browser.
 
 databases:
   - name: parity-db
@@ -28,28 +18,22 @@ services:
     plan: free
     rootDir: backend
     buildCommand: "pip install -e . && alembic upgrade head"
-    startCommand: "uvicorn app.main:app --host 0.0.0.0 --port $PORT"
+    # --proxy-headers: rate limits key on the visitor's address, not on
+    # Render's proxy. A shared demo-wide limit covers spoofed addresses.
+    startCommand: "uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips='*'"
     healthCheckPath: /health
     envVars:
       - key: PARITY_ENV
         value: production
+      - key: PARITY_DEMO
+        value: "1"
       - key: DATABASE_URL
         fromDatabase:
           name: parity-db
           property: connectionString
-      # Secrets and per-deploy values with no safe default -- set these
-      # in the Render dashboard after the first deploy (sync: false means
-      # "Render won't overwrite what you set manually"). See DEPLOY.md.
       - key: SESSION_SECRET_KEY
-        sync: false
-      - key: FERNET_KEY
-        sync: false
-      - key: GITHUB_CLIENT_ID
-        sync: false
-      - key: GITHUB_CLIENT_SECRET
-        sync: false
-      - key: GITHUB_CALLBACK_URL
-        sync: false
+        generateValue: true
+      # The parity-frontend URL, exact (CORS): set after the first deploy.
       - key: FRONTEND_ORIGIN
         sync: false
 
@@ -60,14 +44,12 @@ services:
     buildCommand: "npm ci && npm run build"
     staticPublishPath: dist
     envVars:
-      # Baked into the built JS at build time (see frontend/src/api.ts) --
-      # set to the real parity-backend URL once it's known (Render
-      # assigns it on first deploy, or your own custom backend domain).
+      # The parity-backend URL, baked into the build (frontend/src/api.ts):
+      # set after the first deploy, then rebuild.
       - key: VITE_API_BASE_URL
         sync: false
     routes:
-      # A client-side-routed SPA with exactly one real route (App.tsx has
-      # no router) -- this just prevents a hard 404 on a manual reload.
+      # Serve index.html for any path, so a reload never 404s.
       - type: rewrite
         source: /*
         destination: /index.html

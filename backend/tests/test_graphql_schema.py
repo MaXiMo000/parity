@@ -14,7 +14,7 @@ from app.schema.graphql import (
 )
 
 FIXTURE = json.loads(
-    (Path(__file__).parent / "fixtures" / "countries-graphql-introspection.json").read_text()
+    (Path(__file__).parents[1] / "app" / "demo_specs" / "countries-graphql-introspection.json").read_text()
 )
 
 SDL = """

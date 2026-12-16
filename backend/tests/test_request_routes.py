@@ -14,7 +14,7 @@ from app.models import Response as ResponseModel
 from tests.conftest import login_as
 
 client = TestClient(app)
-FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "petstore-openapi.json").read_text())
+FIXTURE = json.loads((Path(__file__).parents[1] / "app" / "demo_specs" / "petstore-openapi.json").read_text())
 
 
 @pytest.fixture(autouse=True)
@@ -44,11 +44,8 @@ def test_send_a_real_request_that_matches_a_node_and_drifts(monkeypatch):
         "name": "Petstore", "schema_kind": "openapi", "raw_schema": FIXTURE,
     }).json()
 
-    # Missing photoUrls would ALSO be flagged (it's a required field on
-    # the real Pet schema) -- including it here isolates the assertion to
-    # the one real defect this test is about: id's wrong type. Verified
-    # against the real fixture's real Pet schema (2026-09-11): this exact
-    # body produces exactly one real jsonschema error, at $.id.
+    # photoUrls is required on Pet, so it's included to isolate the one
+    # defect under test: id's type.
     respx.get("https://93.184.216.34/api/v3/pet/1").mock(
         return_value=httpx.Response(200, json={"id": "not-an-int", "name": "Fido", "photoUrls": []})
     )
@@ -119,14 +116,7 @@ def test_send_rejects_a_non_string_body():
 
 
 def test_send_rejects_malformed_headers_instead_of_crashing():
-    # A real gap the Pydantic refactor (2026-09-18 security-hardening
-    # plan, Task 3) closed as a side effect, not the point of the task:
-    # the old manual `body.get("headers") or {}` had no type check at
-    # all, so a truthy non-dict headers value (e.g. a JSON array) would
-    # sail through and later crash with an unhandled 500 the first time
-    # something called `.items()` on it. SendRequestRequest's real
-    # `headers: dict[str, str]` type now rejects this cleanly at the
-    # door.
+    # A non-dict headers value (e.g. a JSON array) is a 422, not a 500.
     ws = client.post("/api/workspaces", json={
         "name": "x", "schema_kind": "openapi",
         "raw_schema": {"openapi": "3.0.0", "info": {"title": "t", "version": "1"}, "paths": {}},
@@ -138,7 +128,7 @@ def test_send_rejects_malformed_headers_instead_of_crashing():
 
 
 @respx.mock
-def test_a_real_404_is_unverified_not_a_false_violation(monkeypatch):
+def test_a_declared_404_without_a_body_schema_is_matched(monkeypatch):
     _fake_getaddrinfo(monkeypatch)
     ws = client.post("/api/workspaces", json={
         "name": "Petstore", "schema_kind": "openapi", "raw_schema": FIXTURE,
@@ -152,11 +142,12 @@ def test_a_real_404_is_unverified_not_a_false_violation(monkeypatch):
     assert r.status_code == 201
     body = r.json()
     assert body["response"]["status_code"] == 404
-    assert body["drift_finding"]["status"] == "unverified_no_schema"
+    assert body["drift_finding"]["status"] == "matched"
+    assert "declared (404)" in body["drift_finding"]["detail"]
 
 
 @respx.mock
-def test_a_204_is_unverified_not_a_false_violation(monkeypatch):
+def test_an_undeclared_status_falls_back_to_the_default_response(monkeypatch):
     _fake_getaddrinfo(monkeypatch)
     ws = client.post("/api/workspaces", json={
         "name": "Petstore", "schema_kind": "openapi", "raw_schema": FIXTURE,
@@ -166,7 +157,25 @@ def test_a_204_is_unverified_not_a_false_violation(monkeypatch):
         "method": "GET", "url": "https://example.invalid/api/v3/pet/1", "headers": {}, "body": None,
     })
     assert r.status_code == 201
-    assert r.json()["drift_finding"]["status"] == "unverified_no_schema"
+    assert r.json()["drift_finding"]["status"] == "matched"
+    assert "declared (default)" in r.json()["drift_finding"]["detail"]
+
+
+@respx.mock
+def test_a_status_the_operation_does_not_declare_is_violated(monkeypatch):
+    _fake_getaddrinfo(monkeypatch)
+    spec = {
+        "openapi": "3.0.3", "info": {"title": "t", "version": "1"},
+        "paths": {"/things": {"get": {"responses": {"200": {"description": "ok"}}}}},
+    }
+    ws = client.post("/api/workspaces", json={"name": "t", "schema_kind": "openapi", "raw_schema": spec}).json()
+    respx.get("https://93.184.216.34/things").mock(return_value=httpx.Response(500, text="oops"))
+    r = client.post(f"/api/workspaces/{ws['id']}/requests", json={
+        "method": "GET", "url": "https://example.invalid/things", "headers": {}, "body": None,
+    })
+    finding = r.json()["drift_finding"]
+    assert finding["status"] == "violated"
+    assert "500 is not a declared response" in finding["detail"]
 
 
 @respx.mock
@@ -191,10 +200,7 @@ def test_node_history_lists_that_nodes_drift_findings(monkeypatch):
         "name": "Petstore", "schema_kind": "openapi", "raw_schema": FIXTURE,
     }).json()
     node_id = next(n["id"] for n in client.get(f"/api/workspaces/{ws['id']}").json()["nodes"] if n["operation_id"] == "getPetById")
-    # photoUrls is required on the real Pet schema -- included here so
-    # this response is genuinely, fully valid against it (verified
-    # 2026-09-11), making "matched" the real, correct outcome, not an
-    # assumption.
+    # A fully valid Pet (photoUrls is required).
     respx.get("https://93.184.216.34/api/v3/pet/1").mock(return_value=httpx.Response(200, json={"id": 1, "name": "Fido", "photoUrls": []}))
     client.post(f"/api/workspaces/{ws['id']}/requests", json={
         "method": "GET", "url": "https://example.invalid/api/v3/pet/1", "headers": {}, "body": None,
@@ -258,11 +264,8 @@ def test_sensitive_headers_are_redacted_when_persisted_but_not_when_sent(monkeyp
 
 
 @respx.mock
-def test_send_against_a_graphql_workspace_now_matches_and_checks_drift(monkeypatch):
-    # Phase 2a's version of this test asserted GraphQL requests were
-    # honestly unverified_no_match (matching didn't exist yet). Phase 2b
-    # (this task) adds real GraphQL matching + drift-checking, so the
-    # same request against the same schema now genuinely matches.
+def test_send_against_a_graphql_workspace_matches_and_checks_drift(monkeypatch):
+
     _fake_getaddrinfo(monkeypatch)
     ws = client.post("/api/workspaces", json={
         "name": "Pets (GraphQL)", "schema_kind": "graphql",
@@ -340,20 +343,33 @@ def test_send_a_real_graphql_request_that_matches_and_drifts(monkeypatch):
     assert r.status_code == 201
     body = r.json()
     assert body["request"]["node_id"] is not None
-    # declared type for `pet` is a nullable NAMED "Pet" (a custom object type) --
-    # v1 GraphQL drift-checking only checks presence/nullability for a custom
-    # object type, so a string value here is NOT flagged (matches this task's
-    # own stated scope boundary -- confirmed real, not a bug).
-    assert body["drift_finding"]["status"] == "matched"
+    assert body["drift_finding"]["status"] == "violated"
+    assert "expected an object (Pet)" in body["drift_finding"]["detail"]
+
+
+@respx.mock
+def test_a_graphql_null_in_a_nested_non_null_field_is_violated(monkeypatch):
+    _fake_getaddrinfo(monkeypatch)
+    ws = client.post("/api/workspaces", json={
+        "name": "Pets (GraphQL)", "schema_kind": "graphql",
+        "raw_schema": "type Query { pet(id: ID!): Pet } type Pet { id: ID! name: String! }",
+    }).json()
+    respx.post("https://93.184.216.34/graphql").mock(
+        return_value=httpx.Response(200, json={"data": {"pet": {"name": None}}})
+    )
+    r = client.post(f"/api/workspaces/{ws['id']}/requests", json={
+        "method": "POST", "url": "https://example.invalid/graphql",
+        "headers": {}, "body": '{"query": "{ pet(id: 1) { name } }"}',
+    })
+    finding = r.json()["drift_finding"]
+    assert finding["status"] == "violated"
+    assert finding["detail"].startswith("data.pet.name: null")
 
 
 @respx.mock
 def test_a_request_to_an_unrelated_host_is_unverified_no_match_even_if_the_path_shape_matches(monkeypatch):
-    # The host-blind matching gap named in every HANDOFF section since
-    # Phase 2b: a request aimed at a completely different host than the
-    # workspace's own declared API must not be credited as verifying a
-    # node just because its path happens to look like one, once the
-    # workspace has a real declared source URL to check against.
+    # A request to a host other than the workspace's declared one is never
+    # credited to a node, even when its path matches.
     _fake_getaddrinfo(monkeypatch)
     respx.get("https://93.184.216.34/openapi.json").mock(return_value=httpx.Response(200, json=FIXTURE))
     ws = client.post("/api/workspaces", json={

@@ -1,16 +1,10 @@
 import { Text } from '@react-three/drei'
 import type { LaidOutVirtualNode } from './layout'
 
-/** A synthetic GraphQL graph landmark (SPEC.md §8.3's "Query and Mutation
- * as roots, fields fanning out to the types they return") -- never a
- * real, sendable API operation, so deliberately not clickable: there is
- * no per-type detail to show (a hub only ever carries a label, never a
- * schema/history/send capability), and no drift status of its own (never
- * --match/--violate, always the neutral palette -- a hub is not itself
- * "verified" or "violated"). A root hub (Query/Mutation) reads as more
- * prominent than a type hub, matching SPEC's own "roots" language: a
- * distinct icosahedron shape and a larger size, vs. a smaller octahedron
- * for an ordinary type hub. */
+/** A synthetic GraphQL landmark (Query/Mutation roots, and the types fields
+ * return). Not a sendable operation, so not clickable and always in the
+ * neutral palette. A root hub is a larger icosahedron; a type hub is a
+ * smaller octahedron. */
 export function HubNode({ node }: { node: LaidOutVirtualNode }) {
   const isRoot = node.kind === 'graphql_root'
 

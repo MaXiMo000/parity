@@ -1,13 +1,5 @@
-"""Pydantic request models (2026-09-18 security-hardening plan, Task 3):
-replaces every route's raw `body: dict` with a real, validated schema --
-malformed input is rejected by FastAPI's own validation before a route
-handler ever runs, instead of each route manually calling dict.get() and
-checking by hand. Every check here is a deliberate match for the manual
-check it replaces, not a behavior change (verified against this suite:
-no test asserts exact 422 error body content, only status codes -- a
-Pydantic validation error's body shape differs from a plain
-HTTPException's, but the status code and the actual accept/reject
-decision are identical)."""
+"""Pydantic request bodies: malformed input is rejected with a 422 before a
+route handler runs."""
 
 from __future__ import annotations
 
@@ -26,9 +18,7 @@ class CreateWorkspaceRequest(BaseModel):
     def _check(self) -> "CreateWorkspaceRequest":
         if not self.name:
             raise ValueError("name is required")
-        # Matches the original dict/str truthiness exactly: an empty dict
-        # or empty string raw_schema counts as "not provided", the same
-        # as the manual bool(raw) check it replaces.
+        # An empty dict or empty string raw_schema counts as "not provided".
         if bool(self.schema_source_url) == bool(self.raw_schema):
             raise ValueError("exactly one of schema_source_url or raw_schema is required")
         return self
@@ -59,7 +49,7 @@ class SendRequestRequest(BaseModel):
 
 
 class CurlParseRequest(BaseModel):
-    curl: str
+    curl: str = Field(max_length=65_536)
 
     @model_validator(mode="after")
     def _check(self) -> "CurlParseRequest":

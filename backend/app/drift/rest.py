@@ -1,7 +1,7 @@
-"""Validates a real response against a REST node's declared response
-schema (SPEC.md §6 step 7, §7.5's drift_finding.status enum): a real
-jsonschema check against real JSON Schema (openapi.py's $ref-resolved
-output), not a hand-rolled shape comparison."""
+"""Checks a REST response against the operation's declared contract: the
+status code must be declared (exactly, by range, or by "default"), and the
+body is validated with jsonschema against the JSON schema declared for
+that status."""
 
 from __future__ import annotations
 
@@ -10,30 +10,43 @@ from typing import Any
 
 import jsonschema
 
+from app.schema.openapi import declared_response, is_json_media_type, json_body_schema, media_type
 
-def check_rest_drift(declared_response_schema: dict[str, Any] | None, response_body_text: str | None) -> tuple[str, str | None]:
-    """Returns (status, detail). status is one of "matched", "violated",
-    or "unverified_no_schema" (no declared schema exists to check
-    against -- the node has no schema information for the response it
-    actually got, so there's nothing to compare). Returning
-    "unverified_no_match" is the caller's job, for when no node matched
-    at all -- this function is only ever called once a node IS known."""
-    if declared_response_schema is None:
-        return "unverified_no_schema", None
+
+def check_rest_drift(
+    spec: dict[str, Any], path_template: str, method: str, status_code: int,
+    content_type: str | None, response_body_text: str | None,
+) -> tuple[str, str | None]:
+    """Returns (status, detail): "matched", "violated", or
+    "unverified_no_schema" when the declared response promises a body this
+    check cannot validate (a non-JSON body, or no usable JSON schema). The
+    caller handles "unverified_no_match", when no node matched at all.
+    A response without a Content-Type is treated as JSON."""
+    declared_key, response_obj = declared_response(spec, path_template, method, status_code)
+    if declared_key is None:
+        return "violated", f"status {status_code} is not a declared response of {method.upper()} {path_template}"
+    content = response_obj.get("content")
+    if not content:
+        return "matched", f"status {status_code} is declared ({declared_key}) with no response body"
+    media = media_type(content_type or "")
+    declared_types = {media_type(k) for k in content}
+    if media and not declared_types & {media, media.split("/")[0] + "/*", "*/*"}:
+        return "violated", f"Content-Type {media} is not declared for {declared_key} (declared: {', '.join(sorted(declared_types))})"
+    if media and not is_json_media_type(media):
+        return "unverified_no_schema", f"a {media} body is declared for {declared_key}; only JSON bodies are checked"
+    schema = json_body_schema(response_obj, spec, media or "application/json")
+    if schema is None:
+        return "unverified_no_schema", f"status {status_code} is declared ({declared_key}) without a JSON body schema"
     try:
         body: Any = json.loads(response_body_text) if response_body_text else None
     except ValueError:
         return "violated", "response body is not valid JSON"
     try:
-        jsonschema.validate(body, declared_response_schema)
+        jsonschema.validate(body, schema)
     except jsonschema.ValidationError as exc:
-        return "violated", f"{exc.json_path}: {exc.message}"
+        return "violated", f"{exc.json_path}: {exc.message} (status {status_code}, declared as {declared_key})"
     except Exception as exc:  # noqa: BLE001 -- a malformed or unresolvable declared
-        # schema (e.g. a dangling $ref left by openapi.py's _resolve_refs cycle
-        # guard, or a real jsonschema.SchemaError) means there is nothing
-        # usable to check the response against -- unverified_no_schema is the
-        # honest outcome here, not a crash and not a guessed "violated"
-        # (Phase 2a's final review, finding I2, reproduced with an ordinary
-        # self-referencing schema).
+        # schema (a dangling $ref left by openapi.py's cycle guard, or a
+        # jsonschema.SchemaError) leaves nothing to check against.
         return "unverified_no_schema", f"declared schema could not be used: {exc}"
     return "matched", None

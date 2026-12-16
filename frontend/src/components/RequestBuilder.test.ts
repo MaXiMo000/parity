@@ -12,16 +12,15 @@ const baseWorkspace: Workspace = {
 const restNode: Node = {
   id: 'n1', kind: 'rest_operation', method: 'GET', path_template: '/pet/{petId}',
   operation_id: 'getPetById', type_name: null, field_name: null,
-  declared_request_schema: null, declared_response_schema: null, call_count: 0,
+  declared_request_schema: null, declared_response_schema: null, call_count: 0, example_query: null,
 }
 
 const graphqlNode: Node = {
   id: 'n2', kind: 'graphql_field', method: null, path_template: null,
   operation_id: null, type_name: 'Query', field_name: 'pet',
   declared_request_schema: null, declared_response_schema: null, call_count: 0,
+  example_query: '{ pet(id: "") { id name } }',
 }
-
-const mutationNode: Node = { ...graphqlNode, id: 'n3', type_name: 'Mutation', field_name: 'addPet' }
 
 describe('guessUrl', () => {
   it('builds a real REST URL from origin + base_path + path_template', () => {
@@ -54,11 +53,11 @@ describe('guessBody', () => {
     expect(guessBody(restNode)).toBe('')
   })
 
-  it('builds a shorthand query skeleton for a Query field', () => {
-    expect(guessBody(graphqlNode)).toBe(JSON.stringify({ query: '{ pet }' }, null, 2))
+  it("wraps a GraphQL field's starter query in a request envelope", () => {
+    expect(guessBody(graphqlNode)).toBe(JSON.stringify({ query: '{ pet(id: "") { id name } }' }, null, 2))
   })
 
-  it('builds an explicit mutation skeleton for a Mutation field', () => {
-    expect(guessBody(mutationNode)).toBe(JSON.stringify({ query: 'mutation { addPet }' }, null, 2))
+  it('returns empty string for a GraphQL field with no starter query', () => {
+    expect(guessBody({ ...graphqlNode, example_query: null })).toBe('')
   })
 })

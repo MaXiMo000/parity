@@ -1,18 +1,12 @@
-"""Real OpenAPI 3.x ingestion: fetch a real spec, validate it, flatten
-its operations into node data with every `$ref` resolved inline.
-
-Real fetched specs (tests/fixtures/petstore-openapi.json, the standard
-Swagger Petstore example) use `$ref` for essentially every schema — a
-node's declared_request_schema/declared_response_schema would be useless
-to any consumer without also holding the whole document, so this resolves
-every local `#/...` pointer before a node is ever built. Local pointers
-only: no external file/URL refs (SPEC.md's own no-live-resolution
-discipline extends here)."""
+"""OpenAPI 3.x ingestion: fetch a spec, validate it, and flatten its
+operations into node data with every local `$ref` resolved inline, so a
+node's schemas are usable without the whole document. Local `#/...`
+pointers only; external file or URL refs are not followed."""
 
 from __future__ import annotations
 
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from openapi_spec_validator import validate
 
@@ -54,9 +48,7 @@ def extract_base_path(spec: dict[str, Any]) -> str:
     (e.g. "/api/v3"), or "" if there's no servers entry or its url has no
     path component. A real request's full path must have this prefix
     stripped before matching against a Node's path_template, which is
-    stored relative to this base -- verified necessary against the real
-    Petstore fixture, whose own servers[0].url is "/api/v3" (SPEC.md
-    §7.2/§13)."""
+    stored relative to this base (Petstore's servers[0].url is "/api/v3")."""
     servers = spec.get("servers") or []
     if not servers:
         return ""
@@ -76,8 +68,12 @@ def _resolve_refs(node: Any, root: dict[str, Any], seen: frozenset[str] = frozen
             if ref in seen:
                 return {"$ref": ref}  # break the cycle, leave the pointer
             target: Any = root
-            for part in ref[2:].split("/"):
-                target = target[part]
+            try:
+                for part in ref[2:].split("/"):
+                    token = unquote(part).replace("~1", "/").replace("~0", "~")  # RFC 6901
+                    target = target[int(token)] if isinstance(target, list) else target[token]
+            except (KeyError, IndexError, ValueError, TypeError):
+                return {"$ref": ref}  # unresolvable: leave the pointer for the check to report
             return _resolve_refs(target, root, seen | {ref})
         return {k: _resolve_refs(v, root, seen) for k, v in node.items()}
     if isinstance(node, list):
@@ -85,14 +81,70 @@ def _resolve_refs(node: Any, root: dict[str, Any], seen: frozenset[str] = frozen
     return node
 
 
+_COMPOSITION = ("allOf", "anyOf", "oneOf", "not")
+
+
+def _nullable_to_json_schema(node: Any) -> Any:
+    """Rewrites OpenAPI 3.0's `nullable: true`, which JSON Schema ignores,
+    as an explicit null type. A schema that composes others (`allOf` etc.,
+    whose parts would still reject null) or has no `type` is wrapped in
+    anyOf with null, the reading most generators intend."""
+    if isinstance(node, list):
+        return [_nullable_to_json_schema(v) for v in node]
+    if not isinstance(node, dict):
+        return node
+    out = {k: _nullable_to_json_schema(v) for k, v in node.items()}
+    if out.get("nullable") is not True:
+        return out
+    del out["nullable"]
+    if isinstance(out.get("type"), str) and not any(k in out for k in _COMPOSITION):
+        out["type"] = [out["type"], "null"]
+        if isinstance(out.get("enum"), list) and None not in out["enum"]:
+            out["enum"] = [*out["enum"], None]
+        return out
+    return {"anyOf": [out, {"type": "null"}]}
+
+
+def media_type(content_type: str) -> str:
+    """The bare, lower-case media type of a Content-Type value or content key."""
+    return content_type.split(";")[0].strip().lower()
+
+
+def is_json_media_type(media: str) -> bool:
+    return media == "application/json" or media.endswith("+json")
+
+
+def json_body_schema(obj: dict[str, Any], spec: dict[str, Any], media: str = "application/json") -> dict | None:
+    """The JSON Schema a $ref-resolved response or requestBody object
+    declares for a JSON body of type `media`: that exact entry, else the
+    first JSON entry, else a wildcard entry. None if there is none. 3.1
+    schemas are JSON Schema already; 3.0 schemas get `nullable` rewritten."""
+    entries = {media_type(k): v for k, v in (obj.get("content") or {}).items()}
+    keys = (media, *filter(is_json_media_type, entries), "application/*", "*/*")
+    schema = next((entries[k]["schema"] for k in keys if entries.get(k, {}).get("schema") is not None), None)
+    if schema is None:
+        return None
+    return _nullable_to_json_schema(schema) if str(spec.get("openapi", "")).startswith("3.0") else schema
+
+
+def declared_response(spec: dict[str, Any], path_template: str, method: str, status_code: int) -> tuple[str | None, dict[str, Any]]:
+    """The response an operation declares for `status_code`: the exact
+    code, then its range ("4XX"), then "default". Returns (the matching
+    key, the resolved response object); the key is None when the status is
+    not declared at all."""
+    operation = (spec.get("paths", {}).get(path_template) or {}).get(method.lower()) or {}
+    responses = {k.upper(): (k, v) for k, v in (operation.get("responses") or {}).items()}
+    for key in (str(status_code), f"{status_code // 100}XX", "DEFAULT"):
+        if key in responses:
+            declared_key, response_obj = responses[key]
+            return declared_key, _resolve_refs(response_obj, spec)
+    return None, {}
+
+
 def _first_2xx_response_schema(responses: dict[str, Any], spec: dict[str, Any]) -> dict | None:
     for status in sorted(responses):
         if status.startswith("2"):
-            # The response object itself can be a `$ref` (not just its nested
-            # schema) -- resolve it before navigating into .content/.schema.
-            response_obj = _resolve_refs(responses[status], spec)
-            schema = response_obj.get("content", {}).get("application/json", {}).get("schema")
-            return _resolve_refs(schema, spec) if schema is not None else None
+            return json_body_schema(_resolve_refs(responses[status], spec), spec)
     return None
 
 
@@ -102,12 +154,9 @@ def parse_openapi(spec: dict[str, Any]) -> list[dict[str, Any]]:
     if the spec doesn't validate as real OpenAPI 3.x."""
     try:
         validate(spec)
-    except Exception as exc:  # noqa: BLE001 -- verified against the real library (2026-09-11): a
-        # missing/unrecognized version key raises ValidatorDetectError, a
-        # present-but-malformed spec raises OpenAPIValidationError -- the
-        # two share no common base except Exception itself (confirmed via
-        # their real __mro__), so this catches both deliberately rather
-        # than guessing at one specific class or import path.
+    except Exception as exc:  # noqa: BLE001 -- a missing version key raises ValidatorDetectError
+        # and a malformed spec raises OpenAPIValidationError; they share no
+        # base class but Exception.
         raise OpenAPIValidationError(f"not a valid OpenAPI document: {exc}") from exc
 
     nodes: list[dict[str, Any]] = []
@@ -117,13 +166,10 @@ def parse_openapi(spec: dict[str, Any]) -> list[dict[str, Any]]:
             if op is None:
                 continue
             operation_id = op.get("operationId") or f"{method}_{path}".replace("/", "_").replace("{", "").replace("}", "")
-            request_schema = None
-            # The requestBody itself can be a `$ref` (not just its nested
-            # schema) -- resolve the object before navigating into it.
-            request_body_obj = _resolve_refs(op.get("requestBody"), spec) if op.get("requestBody") else None
-            body = (request_body_obj or {}).get("content", {}).get("application/json", {}).get("schema")
-            if body is not None:
-                request_schema = _resolve_refs(body, spec)
+            # requestBody can itself be a `$ref`, so resolve it first.
+            request_body_obj = _resolve_refs(op.get("requestBody") or {}, spec)
+            request_schema = json_body_schema(request_body_obj, spec)
+            # Shown in the UI; drift checks select the schema by status code.
             response_schema = _first_2xx_response_schema(op.get("responses", {}), spec)
 
             nodes.append({

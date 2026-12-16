@@ -21,12 +21,9 @@ export interface LayoutResult {
 
 const SETTLE_TICKS = 300
 
-// GraphQL's synthetic root/type hubs (SPEC.md §8.3) join the same force
-// simulation as real nodes -- their edges (e.g. "root:Query" -> a real
-// field id) need a real position on both ends to draw a line between, and
-// letting one simulation place everything keeps hubs sitting naturally at
-// the center of the fields that actually point to them, rather than a
-// second, independently-tuned layout pass fighting the first.
+// GraphQL's synthetic hubs join the same force simulation as the nodes:
+// their edges need positions on both ends, and one simulation keeps each hub
+// at the centre of the fields that point to it.
 export function computeLayout(nodes: Node[], edges: Edge[], virtualNodes: VirtualNode[] = []): LayoutResult {
   const realIds = new Set(nodes.map((n) => n.id))
   const simNodes = [...nodes, ...virtualNodes].map((n) => ({ ...n }))

@@ -1,8 +1,5 @@
-"""The real adversarial proof the rate limiter actually holds (2026-09-18
-security-hardening plan) -- conftest.py disables the limiter globally so
-the rest of this suite's shared TestClient doesn't trip it; this file
-re-enables it deliberately and resets its storage before/after so it
-never leaks state into any other test file."""
+"""The rate limiter holds. conftest.py disables it globally; this file
+re-enables it and resets its storage before and after each test."""
 
 import json
 from pathlib import Path
@@ -17,7 +14,7 @@ from app.ratelimit import limiter
 from tests.conftest import login_as
 
 client = TestClient(app)
-FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "petstore-openapi.json").read_text())
+FIXTURE = json.loads((Path(__file__).parents[1] / "app" / "demo_specs" / "petstore-openapi.json").read_text())
 
 
 @pytest.fixture(autouse=True)
@@ -53,3 +50,8 @@ def test_create_workspace_is_rejected_after_its_real_limit():
     statuses = [r.status_code for r in responses]
     assert statuses[:10] == [201] * 10
     assert statuses[10] == 429
+
+
+def test_curl_parse_is_rate_limited():
+    statuses = [client.post("/api/curl-parse", json={"curl": "curl https://x.example"}).status_code for _ in range(31)]
+    assert statuses == [200] * 30 + [429]

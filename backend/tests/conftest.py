@@ -1,6 +1,4 @@
-"""Real disposable-Postgres discipline (this author's other project
-`loom` already established this pattern for the same reason): tests run
-against a real local Postgres, not sqlite or a mock."""
+"""Tests run against a disposable local Postgres, not sqlite or a mock."""
 
 from __future__ import annotations
 
@@ -26,13 +24,8 @@ os.environ.setdefault("GITHUB_CLIENT_SECRET", "test-client-secret")
 os.environ.setdefault("GITHUB_CALLBACK_URL", "http://testserver/api/auth/github/callback")
 os.environ.setdefault("FERNET_KEY", "L3RY_MnUUvW0V0jjkBaLpN7RB1P_yBc-K4jSAG6ZmA0=")
 
-# Real rate limiting (2026-09-18 security-hardening plan) would otherwise
-# break most of this suite: every test file shares one module-level
-# TestClient across dozens of test functions, all hitting the same
-# in-memory limiter bucket (many share the same session user id or the
-# same TestClient fake IP). The limiter's own real behavior is covered by
-# a dedicated test file with it deliberately re-enabled, not by leaving
-# it live for every other test.
+# Each test file shares one TestClient (one user id, one fake IP), so a live
+# limiter would trip across unrelated tests. test_rate_limit.py re-enables it.
 limiter.enabled = False
 
 
@@ -47,48 +40,27 @@ def clean_db():
     yield
     with engine.begin() as conn:
         conn.execute(text('TRUNCATE workspace, node, "user" RESTART IDENTITY CASCADE'))
-    # Deviation from the brief: calling this *inside* the `with engine.begin()`
-    # block deadlocks against real Postgres -- the TRUNCATE above takes an
-    # ACCESS EXCLUSIVE lock that isn't released until that `with` block
-    # commits, but it can't commit until this call returns, and this call's
-    # own SELECT on "user" blocks waiting for that same lock. Moving it after
-    # the `with` block (so the TRUNCATE has already committed) keeps the
-    # fire-and-forget, unclosed-session style the brief asked for while
-    # actually running instead of hanging forever.
+    # Outside the `with` block: the TRUNCATE holds an ACCESS EXCLUSIVE lock
+    # until it commits, so a SELECT on "user" inside the block would deadlock.
     ensure_default_user(SessionLocal())
 
 
 def login_as(client: TestClient, user_id: str) -> str:
-    """Signs a real session cookie matching the app's own
-    SESSION_SECRET_KEY -- verified directly against the real
-    SessionMiddleware/itsdangerous behavior before this plan was
-    written. Lets a test authenticate a TestClient without a real GitHub
-    OAuth round-trip; every route that needs a real GitHub interaction
-    (the login/callback routes themselves) is tested separately, with
-    respx mocking the real GitHub calls.
+    """Signs a session cookie with the app's SESSION_SECRET_KEY, so a test
+    can authenticate a TestClient without a GitHub round-trip (the OAuth
+    routes themselves are tested with respx mocking GitHub).
 
-    Also embeds a real csrf_token in the forged session (matching what a
-    real github_callback does, 2026-09-18 security-hardening plan) and
-    sets it as a default X-CSRF-Token header on `client` -- every
-    subsequent mutating call from this same client carries it
-    automatically, the same way a real logged-in browser would, so every
-    existing test written before CSRF protection existed keeps working
-    unchanged. Returns the token in case a test needs it directly (e.g.
-    to deliberately send a wrong one)."""
+    Also embeds a csrf_token in the session, as github_callback does, and
+    sets it as the client's default X-CSRF-Token header, so mutating calls
+    pass the CSRF check like a signed-in browser. Returns the token for
+    tests that need to send a wrong one."""
     csrf_token = secrets.token_urlsafe(32)
     signer = itsdangerous.TimestampSigner(os.environ["SESSION_SECRET_KEY"])
     payload = base64.b64encode(json.dumps({"user_id": user_id, "csrf_token": csrf_token}).encode("utf-8"))
     signed = signer.sign(payload).decode("utf-8")
-    # Deviation from the brief: `client.cookies.set("session", signed)`
-    # stamps the cookie with domain="" (unspecified-but-literal-empty).
-    # A later real Set-Cookie response (e.g. /logout's deletion cookie)
-    # gets its domain resolved from the request host instead, so it never
-    # matches/overwrites the manually-set one -- logout would appear to
-    # work but the stale cookie keeps getting replayed forever. Routing
-    # the cookie through httpx's own extract_cookies (the same code path
-    # a real Set-Cookie response goes through) gives it the same
-    # domain-matching a real login round trip would, so a later real
-    # deletion cookie actually replaces it.
+    # client.cookies.set() stamps domain="", so a later Set-Cookie (e.g.
+    # logout's deletion cookie) would never replace it. Going through
+    # extract_cookies gives the cookie the same domain a real response would.
     fake_response = httpx.Response(
         200,
         headers={"set-cookie": f"session={signed}; path=/"},

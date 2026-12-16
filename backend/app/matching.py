@@ -1,46 +1,27 @@
-"""Matches a real fired request to the REST Node it corresponds to
-(SPEC.md §6 step 6): method + path-template match, literal segments
-beating a templated one at the same position -- verified against a real
-ambiguity in the Petstore fixture (/pet/findByStatus, /pet/findByTags,
-and /pet/{petId} are all real 2-segment GET paths under /pet; a naive
-segment-count match alone would let /pet/{petId} wrongly claim a request
-meant for /pet/findByStatus)."""
+"""Matches a sent request to its node. REST: method + path template, with
+literal segments beating a template at the same position (so
+/pet/findByStatus is not claimed by /pet/{petId}). GraphQL: the executed
+operation's first top-level field."""
 
 from __future__ import annotations
 
 import json
 from urllib.parse import urlparse
 
-from graphql import FieldNode, GraphQLSyntaxError, OperationDefinitionNode, parse
+from graphql import DocumentNode, FieldNode, GraphQLSyntaxError, OperationDefinitionNode, parse
 
 
 def same_declared_host(request_url: str, workspace_schema_source: str) -> bool:
-    """The shared "does this request's real destination match the
-    workspace's own declared API" check named as the single most
-    significant carried-over gap since Phase 2b's own HANDOFF section:
-    REST matching checked method+path shape only, and GraphQL matching
-    (added that same phase) checked body shape only -- neither looked at
-    *where* the request actually went, so a request aimed at an
-    unrelated host could still match a node purely by path/body shape.
+    """Whether a request went to the workspace's declared API host, so a
+    request to an unrelated host is never credited to a node by path or
+    body shape alone.
 
-    `workspace_schema_source` is `Workspace.schema_source` -- a real URL
-    when the workspace was created from one, or the literal string
-    `"pasted"` when it was created from raw/uploaded schema text (no real
-    source URL exists to compare against in that case). This is the same
-    origin `frontend/src/components/RequestBuilder.tsx`'s own `guessUrl`
-    already treats as the workspace's real API host for REST, and as the
-    GraphQL endpoint itself for GraphQL -- reusing that existing
-    assumption here, not inventing a new one.
-
-    Stated honestly, not implied as more: this compares hostnames only
-    (case-insensitive), not full origins (scheme/port), and when
-    `workspace_schema_source` has no discernible host (the `"pasted"`
-    case, or any raw-schema/SDL-paste workspace) this returns True --
-    there is no real signal to check against, so it doesn't invent a
-    false rejection. It is not a security boundary (the SSRF guard is);
-    it is a correctness signal so a request to a clearly unrelated host
-    doesn't get miscredited as verifying a node it was never sent to.
-    """
+    `workspace_schema_source` is the URL the schema came from (the API host
+    for REST, the endpoint itself for GraphQL, as the frontend's guessUrl
+    assumes), or "pasted". Compares hostnames case-insensitively, not full
+    origins. A pasted schema has no host to compare, so this returns True.
+    This is a correctness check, not a security boundary (the SSRF guard
+    is)."""
     declared_host = urlparse(workspace_schema_source).hostname
     if not declared_host:
         return True
@@ -91,17 +72,35 @@ def match_rest_node(nodes: list[dict], method: str, url: str, base_path: str) ->
 
 
 def match_graphql_node(nodes: list[dict], request_body_text: str | None) -> dict | None:
-    """Parses the real GraphQL-over-HTTP request body (the standard JSON
-    envelope: {"query": "...", "variables": {...}}) and matches its
-    operation type + first top-level selected field to a Node (SPEC.md
-    §6 step 6, GraphQL side). `nodes` are GraphQL node dicts carrying at
-    least `id`, `type_name`, `field_name`. Returns None -- never a guess
-    -- if the body isn't valid JSON, has no string "query" field, the
-    query doesn't parse as valid GraphQL, the document has no real
-    operation definition, or no node matches. v1 scope: only the FIRST
-    operation definition and its FIRST top-level field selection are
-    considered (SPEC.md's own stated simplification for the common
-    single-operation, single-field case)."""
+    """Matches a GraphQL request's operation type + first top-level field
+    to a node. `nodes` are dicts carrying at least `id`, `type_name`,
+    `field_name`. Returns None if the body doesn't parse
+    (parse_graphql_request), the first selection isn't a field, or no node
+    matches."""
+    parsed = parse_graphql_request(request_body_text)
+    if parsed is None:
+        return None
+    _, operation = parsed
+    first_selection = operation.selection_set.selections[0] if operation.selection_set.selections else None
+    if not isinstance(first_selection, FieldNode):
+        return None
+    type_name = operation.operation.value.capitalize()  # "query" -> "Query", "mutation" -> "Mutation"
+    for node in nodes:
+        if node.get("type_name") == type_name and node.get("field_name") == first_selection.name.value:
+            return node
+    return None
+
+
+# Bounds parsing cost; far above any hand-written query.
+MAX_QUERY_TOKENS = 5_000
+
+
+def parse_graphql_request(request_body_text: str | None) -> tuple[DocumentNode, OperationDefinitionNode] | None:
+    """Parses a GraphQL-over-HTTP body ({"query": "...", "operationName":
+    "...", "variables": {...}}) into its document and the operation the
+    server runs: the one `operationName` names, or the only one. Returns
+    None if the body isn't JSON with a string "query", the query doesn't
+    parse within MAX_QUERY_TOKENS, or that operation can't be determined."""
     if not request_body_text:
         return None
     try:
@@ -112,24 +111,11 @@ def match_graphql_node(nodes: list[dict], request_body_text: str | None) -> dict
     if not isinstance(query_text, str):
         return None
     try:
-        document = parse(query_text)
+        document = parse(query_text, max_tokens=MAX_QUERY_TOKENS)
     except GraphQLSyntaxError:
         return None
-    for definition in document.definitions:
-        if not isinstance(definition, OperationDefinitionNode):
-            continue
-        type_name = definition.operation.value.capitalize()  # "query" -> "Query", "mutation" -> "Mutation"
-        if not definition.selection_set.selections:
-            return None
-        first_selection = definition.selection_set.selections[0]
-        if not isinstance(first_selection, FieldNode):
-            return None
-        field_name_node = getattr(first_selection, "name", None)
-        if field_name_node is None:
-            return None
-        field_name = field_name_node.value
-        for node in nodes:
-            if node.get("type_name") == type_name and node.get("field_name") == field_name:
-                return node
-        return None
-    return None
+    operations = [d for d in document.definitions if isinstance(d, OperationDefinitionNode)]
+    name = envelope.get("operationName")
+    if isinstance(name, str) and name:
+        operations = [op for op in operations if op.name is not None and op.name.value == name]
+    return (document, operations[0]) if len(operations) == 1 else None
