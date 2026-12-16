@@ -1,4 +1,5 @@
 import json
+import time
 from pathlib import Path
 
 from app.drift.graphql import check_graphql_drift
@@ -151,6 +152,37 @@ def test_union_members_are_checked_by_typename():
     assert check(q, ok)[0] == "matched"
     bad = {"data": {"search": [{"__typename": "Country", "name": None}]}}
     assert check(q, bad)[0] == "violated"
+
+
+def test_repeated_fragment_spreads_are_expanded_once():
+    # Each fragment spreads the next twice: expanding every spread would
+    # take 2**22 walks; CollectFields semantics take one.
+    depth = 22
+    fragments = " ".join(f"fragment F{i} on Country {{ ...F{i + 1} ...F{i + 1} }}" for i in range(depth))
+    q = f"{{ countries {{ ...F0 }} }} {fragments} fragment F{depth} on Country {{ name }}"
+    started = time.perf_counter()
+    assert check(q, {"data": {"countries": [{"name": None}]}})[0] == "violated"
+    assert time.perf_counter() - started < 1
+
+
+def test_fields_sharing_a_response_key_are_checked_once_with_merged_selections():
+    q = '{ country(code: "FR") { languages { name } languages { rtl } } }'
+    assert check(q, {"data": {"country": {"languages": [{"name": "French", "rtl": False}]}}})[0] == "matched"
+    status, detail = check(q, {"data": {"country": {"languages": [{"name": "French"}]}}})
+    assert status == "violated"
+    assert detail == "data.country.languages[0].rtl: selected but missing from the response"
+
+
+def test_a_field_selected_both_conditionally_and_unconditionally_is_required():
+    q = 'query($full: Boolean!) { country(code: "FR") { capital @include(if: $full) capital } }'
+    assert check(q, {"data": {"country": {}}}, variables={"full": False})[0] == "violated"
+
+
+def test_operation_name_picks_the_operation_that_was_run():
+    # Previously the first operation was checked: a false "missing" violation.
+    q = 'query A { countries { name } } query B { count }'
+    request = json.dumps({"query": q, "operationName": "B"})
+    assert check_graphql_drift(SDL, request, json.dumps({"data": {"count": 3}})) == ("matched", None)
 
 
 def test_a_field_under_include_or_skip_may_be_absent():

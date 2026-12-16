@@ -75,6 +75,21 @@ def test_null_in_a_3_0_nullable_composed_schema_is_matched():
     assert status == "violated"
 
 
+def test_null_in_a_3_0_nullable_schema_with_composition_is_matched():
+    # Previously `type: [object, null]` was added beside allOf, whose part
+    # still said `type: object`, so null was rejected.
+    composed = {"type": "object", "nullable": True, "allOf": [{"$ref": "#/components/schemas/Owner"}]}
+    spec = _spec({"200": _json({"type": "object", "properties": {"owner": composed}})})
+    assert check(spec, 200, {"owner": None}) == ("matched", None)
+    assert check(spec, 200, {"owner": {"name": 1}})[0] == "violated"
+
+
+def test_escaped_json_pointer_refs_are_resolved():
+    spec = _spec({"200": {"$ref": "#/components/responses/pets~1one"}})
+    spec["components"]["responses"] = {"pets/one": _json(PET)}
+    assert check(spec, 200, {"id": "x", "name": "Fido"})[0] == "violated"
+
+
 def test_null_in_a_non_nullable_field_is_still_violated():
     status, detail = check(SPEC_30, 200, {"id": 1, "name": None})
     assert status == "violated"

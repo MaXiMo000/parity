@@ -6,7 +6,7 @@ pointers only; external file or URL refs are not followed."""
 from __future__ import annotations
 
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from openapi_spec_validator import validate
 
@@ -68,8 +68,12 @@ def _resolve_refs(node: Any, root: dict[str, Any], seen: frozenset[str] = frozen
             if ref in seen:
                 return {"$ref": ref}  # break the cycle, leave the pointer
             target: Any = root
-            for part in ref[2:].split("/"):
-                target = target[part]
+            try:
+                for part in ref[2:].split("/"):
+                    token = unquote(part).replace("~1", "/").replace("~0", "~")  # RFC 6901
+                    target = target[int(token)] if isinstance(target, list) else target[token]
+            except (KeyError, IndexError, ValueError, TypeError):
+                return {"$ref": ref}  # unresolvable: leave the pointer for the check to report
             return _resolve_refs(target, root, seen | {ref})
         return {k: _resolve_refs(v, root, seen) for k, v in node.items()}
     if isinstance(node, list):
@@ -77,11 +81,14 @@ def _resolve_refs(node: Any, root: dict[str, Any], seen: frozenset[str] = frozen
     return node
 
 
+_COMPOSITION = ("allOf", "anyOf", "oneOf", "not")
+
+
 def _nullable_to_json_schema(node: Any) -> Any:
     """Rewrites OpenAPI 3.0's `nullable: true`, which JSON Schema ignores,
-    as an explicit null type. Without a `type` (e.g. `allOf` + nullable)
-    the schema is wrapped in anyOf with null, the reading most generators
-    intend."""
+    as an explicit null type. A schema that composes others (`allOf` etc.,
+    whose parts would still reject null) or has no `type` is wrapped in
+    anyOf with null, the reading most generators intend."""
     if isinstance(node, list):
         return [_nullable_to_json_schema(v) for v in node]
     if not isinstance(node, dict):
@@ -90,7 +97,7 @@ def _nullable_to_json_schema(node: Any) -> Any:
     if out.get("nullable") is not True:
         return out
     del out["nullable"]
-    if isinstance(out.get("type"), str):
+    if isinstance(out.get("type"), str) and not any(k in out for k in _COMPOSITION):
         out["type"] = [out["type"], "null"]
         if isinstance(out.get("enum"), list) and None not in out["enum"]:
             out["enum"] = [*out["enum"], None]

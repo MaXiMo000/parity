@@ -1,6 +1,6 @@
 """Matches a sent request to its node. REST: method + path template, with
 literal segments beating a template at the same position (so
-/pet/findByStatus is not claimed by /pet/{petId}). GraphQL: the first
+/pet/findByStatus is not claimed by /pet/{petId}). GraphQL: the executed
 operation's first top-level field."""
 
 from __future__ import annotations
@@ -91,11 +91,16 @@ def match_graphql_node(nodes: list[dict], request_body_text: str | None) -> dict
     return None
 
 
+# Bounds parsing cost; far above any hand-written query.
+MAX_QUERY_TOKENS = 5_000
+
+
 def parse_graphql_request(request_body_text: str | None) -> tuple[DocumentNode, OperationDefinitionNode] | None:
-    """Parses a GraphQL-over-HTTP body ({"query": "...", "variables": {...}})
-    into its document and first operation. Returns None if the body isn't
-    JSON with a string "query", the query doesn't parse, or it has no
-    operation. Only the first operation is considered."""
+    """Parses a GraphQL-over-HTTP body ({"query": "...", "operationName":
+    "...", "variables": {...}}) into its document and the operation the
+    server runs: the one `operationName` names, or the only one. Returns
+    None if the body isn't JSON with a string "query", the query doesn't
+    parse within MAX_QUERY_TOKENS, or that operation can't be determined."""
     if not request_body_text:
         return None
     try:
@@ -106,8 +111,11 @@ def parse_graphql_request(request_body_text: str | None) -> tuple[DocumentNode, 
     if not isinstance(query_text, str):
         return None
     try:
-        document = parse(query_text)
+        document = parse(query_text, max_tokens=MAX_QUERY_TOKENS)
     except GraphQLSyntaxError:
         return None
-    operation = next((d for d in document.definitions if isinstance(d, OperationDefinitionNode)), None)
-    return (document, operation) if operation is not None else None
+    operations = [d for d in document.definitions if isinstance(d, OperationDefinitionNode)]
+    name = envelope.get("operationName")
+    if isinstance(name, str) and name:
+        operations = [op for op in operations if op.name is not None and op.name.value == name]
+    return (document, operations[0]) if len(operations) == 1 else None

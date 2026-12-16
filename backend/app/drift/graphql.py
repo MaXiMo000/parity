@@ -13,7 +13,7 @@ the detail."""
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator, Sequence
+from collections.abc import Sequence
 from typing import Any
 
 from graphql import (
@@ -54,22 +54,34 @@ def _applies(condition: GraphQLNamedType, declared: GraphQLNamedType, concrete: 
 
 def _collect_fields(
     selections: Sequence[SelectionNode], declared: GraphQLNamedType, concrete: GraphQLNamedType | None,
-    schema: GraphQLSchema, fragments: dict[str, FragmentDefinitionNode], optional: bool = False,
-) -> Iterator[tuple[FieldNode, bool]]:
-    """Flattens a selection set into (field, may_be_absent) pairs for one
-    object value, expanding the fragments that apply to it. Without a
-    known concrete type, fragments on a concrete type are skipped."""
+    schema: GraphQLSchema, fragments: dict[str, FragmentDefinitionNode],
+    fields: dict[str, list], visited: set[tuple[str, bool]], optional: bool = False,
+) -> None:
+    """Groups one object value's selected fields by response key, as
+    GraphQL's CollectFields does: `fields` maps key -> [field nodes,
+    may_be_absent]. Each named fragment is expanded once (repeated spreads
+    would otherwise multiply the work exponentially), and a key may be
+    absent only if every occurrence sits under @skip or @include. Without
+    a known concrete type, fragments on a concrete type are skipped."""
     for selection in selections:
         may_be_absent = optional or any(d.name.value in ("skip", "include") for d in selection.directives or ())
         if isinstance(selection, FieldNode):
-            yield selection, may_be_absent
+            entry = fields.setdefault(selection.alias.value if selection.alias else selection.name.value, [[], True])
+            entry[0].append(selection)
+            entry[1] = entry[1] and may_be_absent
             continue
-        fragment = selection if isinstance(selection, InlineFragmentNode) else fragments.get(selection.name.value)
-        if fragment is None:
+        if isinstance(selection, InlineFragmentNode):
+            fragment = selection
+        elif (selection.name.value, may_be_absent) in visited:
             continue
+        else:
+            visited.add((selection.name.value, may_be_absent))
+            fragment = fragments.get(selection.name.value)
+            if fragment is None:
+                continue
         condition = fragment.type_condition
         if condition is None or _applies(schema.get_type(condition.name.value), declared, concrete, schema):
-            yield from _collect_fields(fragment.selection_set.selections, declared, concrete, schema, fragments, may_be_absent)
+            _collect_fields(fragment.selection_set.selections, declared, concrete, schema, fragments, fields, visited, may_be_absent)
 
 
 def _check_value(
@@ -106,18 +118,20 @@ def _check_value(
         if not (is_object_type(concrete) and schema.is_sub_type(type_, concrete)):
             return f"{path}.__typename: {typename!r} is not a possible type of {type_.name}"
     owner = concrete or type_
-    for field, may_be_absent in _collect_fields(selections, type_, concrete, schema, fragments):
-        key = field.alias.value if field.alias else field.name.value
+    fields: dict[str, list] = {}
+    _collect_fields(selections, type_, concrete, schema, fragments, fields, set())
+    for key, (nodes, may_be_absent) in fields.items():
         if key not in value:
             if may_be_absent:
                 continue
             return f"{path}.{key}: selected but missing from the response"
-        if field.name.value == "__typename":
+        name = nodes[0].name.value  # validation guarantees one field name per response key
+        if name == "__typename":
             if is_object_type(owner) and value[key] != owner.name:
                 return f"{path}.{key}: expected {owner.name!r}, got {value[key]!r}"
             continue
-        sub_selections = field.selection_set.selections if field.selection_set else ()
-        detail = _check_value(value[key], owner.fields[field.name.value].type, sub_selections, f"{path}.{key}", schema, fragments)
+        sub_selections = [s for node in nodes if node.selection_set for s in node.selection_set.selections]
+        detail = _check_value(value[key], owner.fields[name].type, sub_selections, f"{path}.{key}", schema, fragments)
         if detail:
             return detail
     return None
