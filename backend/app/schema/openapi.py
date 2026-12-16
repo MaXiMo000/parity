@@ -98,17 +98,26 @@ def _nullable_to_json_schema(node: Any) -> Any:
     return {"anyOf": [out, {"type": "null"}]}
 
 
-def json_body_schema(obj: dict[str, Any], spec: dict[str, Any]) -> dict | None:
-    """The JSON Schema for the JSON body a $ref-resolved response or
-    requestBody object declares, or None if it declares no JSON body.
-    3.1 schemas are JSON Schema already; 3.0 schemas get `nullable`
-    rewritten."""
-    for media_type, media in (obj.get("content") or {}).items():
-        base = media_type.split(";")[0].strip().lower()
-        if (base == "application/json" or base.endswith("+json")) and media.get("schema") is not None:
-            schema = media["schema"]
-            return _nullable_to_json_schema(schema) if str(spec.get("openapi", "")).startswith("3.0") else schema
-    return None
+def media_type(content_type: str) -> str:
+    """The bare, lower-case media type of a Content-Type value or content key."""
+    return content_type.split(";")[0].strip().lower()
+
+
+def is_json_media_type(media: str) -> bool:
+    return media == "application/json" or media.endswith("+json")
+
+
+def json_body_schema(obj: dict[str, Any], spec: dict[str, Any], media: str = "application/json") -> dict | None:
+    """The JSON Schema a $ref-resolved response or requestBody object
+    declares for a JSON body of type `media`: that exact entry, else the
+    first JSON entry, else a wildcard entry. None if there is none. 3.1
+    schemas are JSON Schema already; 3.0 schemas get `nullable` rewritten."""
+    entries = {media_type(k): v for k, v in (obj.get("content") or {}).items()}
+    keys = (media, *filter(is_json_media_type, entries), "application/*", "*/*")
+    schema = next((entries[k]["schema"] for k in keys if entries.get(k, {}).get("schema") is not None), None)
+    if schema is None:
+        return None
+    return _nullable_to_json_schema(schema) if str(spec.get("openapi", "")).startswith("3.0") else schema
 
 
 def declared_response(spec: dict[str, Any], path_template: str, method: str, status_code: int) -> tuple[str | None, dict[str, Any]]:

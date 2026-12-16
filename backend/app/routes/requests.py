@@ -109,7 +109,9 @@ def send_request(request: FastAPIRequest, workspace_id: str, payload: SendReques
     if node is not None:
         node.call_count += 1
         if node.kind == "rest_operation":
-            status, detail = check_rest_drift(workspace.raw_schema, node.path_template, node.method, resp.status_code, resp.text)
+            status, detail = check_rest_drift(
+                workspace.raw_schema, node.path_template, node.method, resp.status_code, resp.headers.get("content-type"), resp.text,
+            )
         elif 200 <= resp.status_code < 300:
             status, detail = check_graphql_drift(workspace.raw_schema, req_body, resp.text)
         else:

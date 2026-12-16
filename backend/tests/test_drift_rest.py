@@ -31,9 +31,9 @@ def _json(schema: dict, media_type: str = "application/json") -> dict:
 SPEC_30 = _spec({"200": _json(PET), "404": _json(ERROR)})
 
 
-def check(spec: dict, status_code: int, body) -> tuple[str, str | None]:
+def check(spec: dict, status_code: int, body, content_type: str | None = "application/json") -> tuple[str, str | None]:
     text = body if isinstance(body, str) or body is None else json.dumps(body)
-    return check_rest_drift(spec, "/pets/{id}", "GET", status_code, text)
+    return check_rest_drift(spec, "/pets/{id}", "GET", status_code, content_type, text)
 
 
 def test_matching_response_is_matched():
@@ -146,10 +146,26 @@ def test_a_status_declared_without_a_body_is_matched():
     assert "no response body" in detail
 
 
-def test_a_status_declared_with_only_a_non_json_body_is_unverified():
-    spec = _spec({"200": {"description": "x", "content": {"application/xml": {"schema": PET}}}})
-    status, _ = check(spec, 200, "<pet/>")
+# The response's Content-Type picks the declared body it is checked against.
+
+def test_a_declared_non_json_body_is_unverified_not_a_json_error():
+    # Petstore declares XML too; an XML reply is not "invalid JSON".
+    spec = _spec({"200": {"description": "x", "content": {"application/json": {"schema": PET}, "application/xml": {"schema": PET}}}})
+    status, detail = check(spec, 200, "<pet/>", content_type="application/xml; charset=utf-8")
     assert status == "unverified_no_schema"
+    assert "only JSON bodies are checked" in detail
+
+
+def test_an_undeclared_content_type_is_violated():
+    status, detail = check(SPEC_30, 200, "<html/>", content_type="text/html")
+    assert status == "violated"
+    assert detail == "Content-Type text/html is not declared for 200 (declared: application/json)"
+    xml_only = _spec({"200": {"description": "x", "content": {"application/xml": {"schema": PET}}}})
+    assert check(xml_only, 200, {"id": 1, "name": "Fido"})[0] == "violated"
+
+
+def test_a_response_without_a_content_type_is_checked_as_json():
+    assert check(SPEC_30, 200, {"id": "x", "name": "Fido"}, content_type=None)[0] == "violated"
 
 
 def test_json_media_types_with_parameters_or_a_json_suffix_are_checked():
@@ -157,8 +173,22 @@ def test_json_media_types_with_parameters_or_a_json_suffix_are_checked():
         "200": _json(PET, "application/json; charset=utf-8"),
         "400": _json(ERROR, "application/problem+json"),
     })
+    assert check(spec, 200, {"id": "x", "name": "Fido"}, content_type="application/json; charset=utf-8")[0] == "violated"
+    assert check(spec, 400, {"message": "bad"}, content_type="application/problem+json") == ("matched", None)
+
+
+def test_each_json_media_type_uses_its_own_schema():
+    spec = _spec({"400": {"description": "x", "content": {
+        "application/json": {"schema": PET},
+        "application/problem+json": {"schema": ERROR},
+    }}})
+    assert check(spec, 400, {"message": "bad"}, content_type="application/problem+json") == ("matched", None)
+
+
+def test_a_wildcard_media_type_schema_is_used_for_json():
+    spec = _spec({"200": _json(PET, "*/*")})
     assert check(spec, 200, {"id": "x", "name": "Fido"})[0] == "violated"
-    assert check(spec, 400, {"message": "bad"}) == ("matched", None)
+    assert check(spec, 200, {"id": 1, "name": "Fido"}) == ("matched", None)
 
 
 

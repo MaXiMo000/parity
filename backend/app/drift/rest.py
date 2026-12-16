@@ -10,22 +10,31 @@ from typing import Any
 
 import jsonschema
 
-from app.schema.openapi import declared_response, json_body_schema
+from app.schema.openapi import declared_response, is_json_media_type, json_body_schema, media_type
 
 
 def check_rest_drift(
-    spec: dict[str, Any], path_template: str, method: str, status_code: int, response_body_text: str | None,
+    spec: dict[str, Any], path_template: str, method: str, status_code: int,
+    content_type: str | None, response_body_text: str | None,
 ) -> tuple[str, str | None]:
     """Returns (status, detail): "matched", "violated", or
     "unverified_no_schema" when the declared response promises a body this
-    check cannot validate (no JSON schema, or an unusable one). The caller
-    handles "unverified_no_match", when no node matched at all."""
+    check cannot validate (a non-JSON body, or no usable JSON schema). The
+    caller handles "unverified_no_match", when no node matched at all.
+    A response without a Content-Type is treated as JSON."""
     declared_key, response_obj = declared_response(spec, path_template, method, status_code)
     if declared_key is None:
         return "violated", f"status {status_code} is not a declared response of {method.upper()} {path_template}"
-    if not response_obj.get("content"):
+    content = response_obj.get("content")
+    if not content:
         return "matched", f"status {status_code} is declared ({declared_key}) with no response body"
-    schema = json_body_schema(response_obj, spec)
+    media = media_type(content_type or "")
+    declared_types = {media_type(k) for k in content}
+    if media and not declared_types & {media, media.split("/")[0] + "/*", "*/*"}:
+        return "violated", f"Content-Type {media} is not declared for {declared_key} (declared: {', '.join(sorted(declared_types))})"
+    if media and not is_json_media_type(media):
+        return "unverified_no_schema", f"a {media} body is declared for {declared_key}; only JSON bodies are checked"
+    schema = json_body_schema(response_obj, spec, media or "application/json")
     if schema is None:
         return "unverified_no_schema", f"status {status_code} is declared ({declared_key}) without a JSON body schema"
     try:
