@@ -128,7 +128,7 @@ def test_send_rejects_malformed_headers_instead_of_crashing():
 
 
 @respx.mock
-def test_a_real_404_is_unverified_not_a_false_violation(monkeypatch):
+def test_a_declared_404_without_a_body_schema_is_matched(monkeypatch):
     _fake_getaddrinfo(monkeypatch)
     ws = client.post("/api/workspaces", json={
         "name": "Petstore", "schema_kind": "openapi", "raw_schema": FIXTURE,
@@ -142,11 +142,12 @@ def test_a_real_404_is_unverified_not_a_false_violation(monkeypatch):
     assert r.status_code == 201
     body = r.json()
     assert body["response"]["status_code"] == 404
-    assert body["drift_finding"]["status"] == "unverified_no_schema"
+    assert body["drift_finding"]["status"] == "matched"
+    assert "declared (404)" in body["drift_finding"]["detail"]
 
 
 @respx.mock
-def test_a_204_is_unverified_not_a_false_violation(monkeypatch):
+def test_an_undeclared_status_falls_back_to_the_default_response(monkeypatch):
     _fake_getaddrinfo(monkeypatch)
     ws = client.post("/api/workspaces", json={
         "name": "Petstore", "schema_kind": "openapi", "raw_schema": FIXTURE,
@@ -156,7 +157,25 @@ def test_a_204_is_unverified_not_a_false_violation(monkeypatch):
         "method": "GET", "url": "https://example.invalid/api/v3/pet/1", "headers": {}, "body": None,
     })
     assert r.status_code == 201
-    assert r.json()["drift_finding"]["status"] == "unverified_no_schema"
+    assert r.json()["drift_finding"]["status"] == "matched"
+    assert "declared (default)" in r.json()["drift_finding"]["detail"]
+
+
+@respx.mock
+def test_a_status_the_operation_does_not_declare_is_violated(monkeypatch):
+    _fake_getaddrinfo(monkeypatch)
+    spec = {
+        "openapi": "3.0.3", "info": {"title": "t", "version": "1"},
+        "paths": {"/things": {"get": {"responses": {"200": {"description": "ok"}}}}},
+    }
+    ws = client.post("/api/workspaces", json={"name": "t", "schema_kind": "openapi", "raw_schema": spec}).json()
+    respx.get("https://93.184.216.34/things").mock(return_value=httpx.Response(500, text="oops"))
+    r = client.post(f"/api/workspaces/{ws['id']}/requests", json={
+        "method": "GET", "url": "https://example.invalid/things", "headers": {}, "body": None,
+    })
+    finding = r.json()["drift_finding"]
+    assert finding["status"] == "violated"
+    assert "500 is not a declared response" in finding["detail"]
 
 
 @respx.mock
@@ -324,11 +343,27 @@ def test_send_a_real_graphql_request_that_matches_and_drifts(monkeypatch):
     assert r.status_code == 201
     body = r.json()
     assert body["request"]["node_id"] is not None
-    # declared type for `pet` is a nullable NAMED "Pet" (a custom object type) --
-    # v1 GraphQL drift-checking only checks presence/nullability for a custom
-    # object type, so a string value here is NOT flagged (matches this task's
-    # own stated scope boundary -- confirmed real, not a bug).
-    assert body["drift_finding"]["status"] == "matched"
+    assert body["drift_finding"]["status"] == "violated"
+    assert "expected an object (Pet)" in body["drift_finding"]["detail"]
+
+
+@respx.mock
+def test_a_graphql_null_in_a_nested_non_null_field_is_violated(monkeypatch):
+    _fake_getaddrinfo(monkeypatch)
+    ws = client.post("/api/workspaces", json={
+        "name": "Pets (GraphQL)", "schema_kind": "graphql",
+        "raw_schema": "type Query { pet(id: ID!): Pet } type Pet { id: ID! name: String! }",
+    }).json()
+    respx.post("https://93.184.216.34/graphql").mock(
+        return_value=httpx.Response(200, json={"data": {"pet": {"name": None}}})
+    )
+    r = client.post(f"/api/workspaces/{ws['id']}/requests", json={
+        "method": "POST", "url": "https://example.invalid/graphql",
+        "headers": {}, "body": '{"query": "{ pet(id: 1) { name } }"}',
+    })
+    finding = r.json()["drift_finding"]
+    assert finding["status"] == "violated"
+    assert finding["detail"].startswith("data.pet.name: null")
 
 
 @respx.mock

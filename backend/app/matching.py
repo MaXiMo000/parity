@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from urllib.parse import urlparse
 
-from graphql import FieldNode, GraphQLSyntaxError, OperationDefinitionNode, parse
+from graphql import DocumentNode, FieldNode, GraphQLSyntaxError, OperationDefinitionNode, parse
 
 
 def same_declared_host(request_url: str, workspace_schema_source: str) -> bool:
@@ -72,12 +72,30 @@ def match_rest_node(nodes: list[dict], method: str, url: str, base_path: str) ->
 
 
 def match_graphql_node(nodes: list[dict], request_body_text: str | None) -> dict | None:
+    """Matches a GraphQL request's operation type + first top-level field
+    to a node. `nodes` are dicts carrying at least `id`, `type_name`,
+    `field_name`. Returns None if the body doesn't parse
+    (parse_graphql_request), the first selection isn't a field, or no node
+    matches."""
+    parsed = parse_graphql_request(request_body_text)
+    if parsed is None:
+        return None
+    _, operation = parsed
+    first_selection = operation.selection_set.selections[0] if operation.selection_set.selections else None
+    if not isinstance(first_selection, FieldNode):
+        return None
+    type_name = operation.operation.value.capitalize()  # "query" -> "Query", "mutation" -> "Mutation"
+    for node in nodes:
+        if node.get("type_name") == type_name and node.get("field_name") == first_selection.name.value:
+            return node
+    return None
+
+
+def parse_graphql_request(request_body_text: str | None) -> tuple[DocumentNode, OperationDefinitionNode] | None:
     """Parses a GraphQL-over-HTTP body ({"query": "...", "variables": {...}})
-    and matches its operation type + first top-level field to a node.
-    `nodes` are dicts carrying at least `id`, `type_name`, `field_name`.
-    Returns None if the body isn't JSON with a string "query", the query
-    doesn't parse, there is no operation, or no node matches. Only the
-    first operation and its first top-level field are considered."""
+    into its document and first operation. Returns None if the body isn't
+    JSON with a string "query", the query doesn't parse, or it has no
+    operation. Only the first operation is considered."""
     if not request_body_text:
         return None
     try:
@@ -91,21 +109,5 @@ def match_graphql_node(nodes: list[dict], request_body_text: str | None) -> dict
         document = parse(query_text)
     except GraphQLSyntaxError:
         return None
-    for definition in document.definitions:
-        if not isinstance(definition, OperationDefinitionNode):
-            continue
-        type_name = definition.operation.value.capitalize()  # "query" -> "Query", "mutation" -> "Mutation"
-        if not definition.selection_set.selections:
-            return None
-        first_selection = definition.selection_set.selections[0]
-        if not isinstance(first_selection, FieldNode):
-            return None
-        field_name_node = getattr(first_selection, "name", None)
-        if field_name_node is None:
-            return None
-        field_name = field_name_node.value
-        for node in nodes:
-            if node.get("type_name") == type_name and node.get("field_name") == field_name:
-                return node
-        return None
-    return None
+    operation = next((d for d in document.definitions if isinstance(d, OperationDefinitionNode)), None)
+    return (document, operation) if operation is not None else None

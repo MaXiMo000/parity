@@ -9,6 +9,7 @@ from typing import Any
 from graphql import (
     GraphQLList,
     GraphQLNonNull,
+    GraphQLSchema,
     build_client_schema,
     build_schema,
     get_introspection_query,
@@ -63,23 +64,23 @@ def _describe_type(t: Any) -> dict[str, Any]:
     return {"kind": "NAMED", "name": t.name, "nullable": True}
 
 
-def parse_graphql(schema_input: dict[str, Any] | str) -> list[dict[str, Any]]:
+def build_graphql_schema(schema_input: dict[str, Any] | str) -> GraphQLSchema:
     """`schema_input` is either a pasted SDL document (str) or an
     introspection result's `data` payload (dict, e.g. fetch_introspection's
-    return value). Returns a flat list of node dicts, one per field
-    of Query or Mutation. Raises GraphQLValidationError if the input
-    doesn't build into a schema."""
+    return value). Raises GraphQLValidationError if it doesn't build into a
+    schema."""
     try:
-        schema = (
-            build_schema(schema_input)
-            if isinstance(schema_input, str)
-            else build_client_schema(schema_input)
-        )
+        return build_schema(schema_input) if isinstance(schema_input, str) else build_client_schema(schema_input)
     except Exception as exc:  # noqa: BLE001 -- build_schema raises GraphQLSyntaxError,
         # build_client_schema raises TypeError or KeyError on a malformed
         # payload; they share no base class but Exception.
         raise GraphQLValidationError(f"not a valid GraphQL schema: {exc}") from exc
 
+
+def parse_graphql(schema_input: dict[str, Any] | str) -> list[dict[str, Any]]:
+    """Returns a flat list of node dicts, one per field of Query or
+    Mutation (see build_graphql_schema for `schema_input`)."""
+    schema = build_graphql_schema(schema_input)
     nodes: list[dict[str, Any]] = []
     for type_name in _ROOT_TYPES:
         root_type = getattr(schema, f"{type_name.lower()}_type", None)

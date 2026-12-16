@@ -77,14 +77,58 @@ def _resolve_refs(node: Any, root: dict[str, Any], seen: frozenset[str] = frozen
     return node
 
 
+def _nullable_to_json_schema(node: Any) -> Any:
+    """Rewrites OpenAPI 3.0's `nullable: true`, which JSON Schema ignores,
+    as an explicit null type. Without a `type` (e.g. `allOf` + nullable)
+    the schema is wrapped in anyOf with null, the reading most generators
+    intend."""
+    if isinstance(node, list):
+        return [_nullable_to_json_schema(v) for v in node]
+    if not isinstance(node, dict):
+        return node
+    out = {k: _nullable_to_json_schema(v) for k, v in node.items()}
+    if out.get("nullable") is not True:
+        return out
+    del out["nullable"]
+    if isinstance(out.get("type"), str):
+        out["type"] = [out["type"], "null"]
+        if isinstance(out.get("enum"), list) and None not in out["enum"]:
+            out["enum"] = [*out["enum"], None]
+        return out
+    return {"anyOf": [out, {"type": "null"}]}
+
+
+def json_body_schema(obj: dict[str, Any], spec: dict[str, Any]) -> dict | None:
+    """The JSON Schema for the JSON body a $ref-resolved response or
+    requestBody object declares, or None if it declares no JSON body.
+    3.1 schemas are JSON Schema already; 3.0 schemas get `nullable`
+    rewritten."""
+    for media_type, media in (obj.get("content") or {}).items():
+        base = media_type.split(";")[0].strip().lower()
+        if (base == "application/json" or base.endswith("+json")) and media.get("schema") is not None:
+            schema = media["schema"]
+            return _nullable_to_json_schema(schema) if str(spec.get("openapi", "")).startswith("3.0") else schema
+    return None
+
+
+def declared_response(spec: dict[str, Any], path_template: str, method: str, status_code: int) -> tuple[str | None, dict[str, Any]]:
+    """The response an operation declares for `status_code`: the exact
+    code, then its range ("4XX"), then "default". Returns (the matching
+    key, the resolved response object); the key is None when the status is
+    not declared at all."""
+    operation = (spec.get("paths", {}).get(path_template) or {}).get(method.lower()) or {}
+    responses = {k.upper(): (k, v) for k, v in (operation.get("responses") or {}).items()}
+    for key in (str(status_code), f"{status_code // 100}XX", "DEFAULT"):
+        if key in responses:
+            declared_key, response_obj = responses[key]
+            return declared_key, _resolve_refs(response_obj, spec)
+    return None, {}
+
+
 def _first_2xx_response_schema(responses: dict[str, Any], spec: dict[str, Any]) -> dict | None:
     for status in sorted(responses):
         if status.startswith("2"):
-            # The response object itself can be a `$ref` (not just its nested
-            # schema) -- resolve it before navigating into .content/.schema.
-            response_obj = _resolve_refs(responses[status], spec)
-            schema = response_obj.get("content", {}).get("application/json", {}).get("schema")
-            return _resolve_refs(schema, spec) if schema is not None else None
+            return json_body_schema(_resolve_refs(responses[status], spec), spec)
     return None
 
 
@@ -106,13 +150,10 @@ def parse_openapi(spec: dict[str, Any]) -> list[dict[str, Any]]:
             if op is None:
                 continue
             operation_id = op.get("operationId") or f"{method}_{path}".replace("/", "_").replace("{", "").replace("}", "")
-            request_schema = None
-            # The requestBody itself can be a `$ref` (not just its nested
-            # schema) -- resolve the object before navigating into it.
-            request_body_obj = _resolve_refs(op.get("requestBody"), spec) if op.get("requestBody") else None
-            body = (request_body_obj or {}).get("content", {}).get("application/json", {}).get("schema")
-            if body is not None:
-                request_schema = _resolve_refs(body, spec)
+            # requestBody can itself be a `$ref`, so resolve it first.
+            request_body_obj = _resolve_refs(op.get("requestBody") or {}, spec)
+            request_schema = json_body_schema(request_body_obj, spec)
+            # Shown in the UI; drift checks select the schema by status code.
             response_schema = _first_2xx_response_schema(op.get("responses", {}), spec)
 
             nodes.append({

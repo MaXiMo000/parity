@@ -156,3 +156,20 @@ def test_fetch_spec_rejects_a_redirect_to_an_unsafe_target(monkeypatch):
     )
     with pytest.raises(OpenAPIFetchError):
         fetch_spec("https://example.invalid/redirect-to-internal.json")
+
+
+def test_stored_schemas_rewrite_3_0_nullable_as_a_null_type():
+    spec = {
+        "openapi": "3.0.3", "info": {"title": "t", "version": "1"},
+        "paths": {"/things": {"post": {
+            "requestBody": {"content": {"application/json": {"schema": {
+                "type": "object", "properties": {"note": {"type": "string", "nullable": True}},
+            }}}},
+            "responses": {"201": {"description": "ok", "content": {"application/json": {"schema": {
+                "type": "object", "properties": {"tag": {"type": "string", "enum": ["a"], "nullable": True}},
+            }}}}},
+        }}},
+    }
+    node = parse_openapi(spec)[0]
+    assert node["declared_request_schema"]["properties"]["note"] == {"type": ["string", "null"]}
+    assert node["declared_response_schema"]["properties"]["tag"] == {"type": ["string", "null"], "enum": ["a", None]}

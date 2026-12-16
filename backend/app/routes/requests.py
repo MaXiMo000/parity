@@ -108,14 +108,13 @@ def send_request(request: FastAPIRequest, workspace_id: str, payload: SendReques
 
     if node is not None:
         node.call_count += 1
-        if resp.status_code == 204:
-            status, detail = "unverified_no_schema", "204 No Content has no body to validate against a declared schema"
-        elif not (200 <= resp.status_code < 300):
-            status, detail = "unverified_no_schema", f"non-2xx response ({resp.status_code}); only 2xx response schemas are checked"
-        elif node.kind == "graphql_field":
-            status, detail = check_graphql_drift(node.declared_response_schema, resp.text)
+        if node.kind == "rest_operation":
+            status, detail = check_rest_drift(workspace.raw_schema, node.path_template, node.method, resp.status_code, resp.text)
+        elif 200 <= resp.status_code < 300:
+            status, detail = check_graphql_drift(workspace.raw_schema, req_body, resp.text)
         else:
-            status, detail = check_rest_drift(node.declared_response_schema, resp.text)
+            # A GraphQL schema declares no HTTP statuses to check against.
+            status, detail = "unverified_no_schema", f"HTTP {resp.status_code} from a GraphQL endpoint; GraphQL schemas declare no HTTP statuses"
     else:
         status, detail = "unverified_no_match", None
 
